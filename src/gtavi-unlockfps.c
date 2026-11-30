@@ -46,7 +46,7 @@
 #include <ps5/mdbg.h>
 #endif
 
-#define TOOL_VERSION "1.20"
+#define TOOL_VERSION "1.21"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -249,12 +249,17 @@ static const uint32_t POOL_RVAS[10] = {
  *   - 24-byte read-only symbol table in RELRO padding (0xa3eda00, untouched by crt0)
  *   - 111-byte wrapper cave in .text tail padding (0x8f69500)
  *   - 4-byte status in .bss (0xdc86600): 0 = pending, 1 = 120 Hz active, 2 = 60 Hz fallback */
-#define FORCE120_CAVE_RVA   0x8f69500u
+#define FORCE120_CAVE_RVA   0x8f69500u /* preferred .text tail cave (01.002.001)     */
+#define FORCE120_CAVE_START 0x8f68000u /* fallback scan range inside .text tail     */
+#define FORCE120_CAVE_END   0x8f6a000u
 #define FORCE120_SYM_RVA    0xa3eda00u
 #define FORCE120_STATUS_RVA 0xdc86600u
 #define FORCE120_GOT_RVA    0xa3eaa00u /* known sceVideoOutOpen GOT slot (01.002.001) */
 #define FORCE120_GOT_START  0x9ecc000u /* fallback scan range (.data.rel.ro / GOT)    */
 #define FORCE120_GOT_END    0xa3ed000u
+#define FORCE120_SYM_TRIES  800u       /* 800 * 5 ms = 4 s wait for ld-elf / libSceVideoOut */
+#define FORCE120_SYM_USEC   5000u
+#define FORCE120_GOT_GRACE  60u        /* 300 ms grace if known GOT slot stays 0 */
 #define FORCE120_WAIT_TRIES 300u       /* 300 * 50 ms = 15 s wait for sceVideoOutOpen */
 #define FORCE120_WAIT_USEC  50000u
 
@@ -1247,6 +1252,14 @@ static void trigger_fliprate_recalc(uint32_t pid, uint64_t base) {
         logmsg("OK", "triggered SetFlipRate recalculation for 120 Hz");
 }
 
+static void build_force120_cave(uint8_t out[sizeof(FORCE120_CAVE)], uint32_t cave_rva) {
+    memcpy(out, FORCE120_CAVE, sizeof(FORCE120_CAVE));
+    put32le(out + 10,   (uint32_t)((int32_t)FORCE120_SYM_RVA    - (int32_t)(cave_rva + 14u)));
+    put32le(out + 0x48, (uint32_t)((int32_t)FORCE120_STATUS_RVA - (int32_t)(cave_rva + 0x50u)));
+    put32le(out + 0x54, (uint32_t)((int32_t)FORCE120_STATUS_RVA - (int32_t)(cave_rva + 0x59u)));
+    put32le(out + 0x5d, (uint32_t)((int32_t)FORCE120_STATUS_RVA - (int32_t)(cave_rva + 0x65u)));
+}
+
 #ifndef HOST_TEST
 static int region_clean_or_matches(const uint8_t *cur, const uint8_t *want, size_t len) {
     size_t i;
@@ -1307,59 +1320,125 @@ static int patch_videoout_got(uint32_t pid, uint64_t base,
     return patched;
 }
 
+static int find_force120_cave(uint32_t pid, uint64_t base,
+                              uint32_t *out_rva, uint8_t out_cave[sizeof(FORCE120_CAVE)],
+                              int *out_st) {
+    uint8_t cur[sizeof(FORCE120_CAVE)];
+    uint8_t first[16];
+    int have_first = 0;
+    uint32_t rva;
+
+    build_force120_cave(out_cave, FORCE120_CAVE_RVA);
+    if (!proc_read(pid, base + FORCE120_CAVE_RVA, cur, (uint32_t)sizeof(cur))) {
+        int st = region_clean_or_matches(cur, out_cave, sizeof(cur));
+        if (st >= 0) {
+            *out_rva = FORCE120_CAVE_RVA;
+            *out_st = st;
+            return 0;
+        }
+        memcpy(first, cur, sizeof(first));
+        have_first = 1;
+    }
+
+    for (rva = FORCE120_CAVE_START;
+         rva + (uint32_t)sizeof(cur) <= FORCE120_CAVE_END;
+         rva += 16u) {
+        int st;
+        if (rva == FORCE120_CAVE_RVA)
+            continue;
+        if (proc_read(pid, base + rva, cur, (uint32_t)sizeof(cur)))
+            continue;
+        build_force120_cave(out_cave, rva);
+        st = region_clean_or_matches(cur, out_cave, sizeof(cur));
+        if (st >= 0) {
+            if (have_first)
+                logmsg("INFO", "force120hz: 0x%x busy (%02x %02x %02x %02x %02x %02x %02x %02x), using cave 0x%x",
+                       FORCE120_CAVE_RVA,
+                       first[0], first[1], first[2], first[3],
+                       first[4], first[5], first[6], first[7], rva);
+            *out_rva = rva;
+            *out_st = st;
+            return 0;
+        }
+    }
+
+    if (have_first)
+        logmsg("WARN", "force120hz: no free .text cave (0x%x: %02x %02x %02x %02x %02x %02x %02x %02x)",
+               FORCE120_CAVE_RVA,
+               first[0], first[1], first[2], first[3],
+               first[4], first[5], first[6], first[7]);
+    return -1;
+}
+
 static int install_force120hz(uint32_t pid, uint64_t base, int *frozen, int *already) {
     struct force120_syms syms;
+    uint8_t want_cave[sizeof(FORCE120_CAVE)];
     uint8_t cur_cave[sizeof(FORCE120_CAVE)];
     uint8_t cur_syms[sizeof(syms)];
     uint8_t zero4[4] = { 0, 0, 0, 0 };
-    uint64_t cave_va = base + FORCE120_CAVE_RVA;
+    uint32_t cave_rva = FORCE120_CAVE_RVA;
+    uint64_t cave_va = 0;
+    uint64_t slot_val = 0;
     uint32_t vo_h = 0;
-    unsigned tries;
-    int cave_st, sym_st, got_rc;
+    unsigned tries, sym_ready_try = 0;
+    int unfreezed_for_wait = 0;
+    int cave_st = -1, sym_st, got_rc;
 
     memset(&syms, 0, sizeof(syms));
-    for (tries = 0; tries < 20; tries++) {
+    for (tries = 0; tries < FORCE120_SYM_TRIES; tries++) {
         vo_h = 0;
+        slot_val = 0;
         if (kernel_dynlib_handle((pid_t)pid, "libSceVideoOut.sprx", &vo_h) == 0 && vo_h != 0) {
             syms.fn_open = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, vo_h, "sceVideoOutOpen");
             syms.fn_is_supported = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, vo_h, "sceVideoOutIsOutputSupported");
             syms.fn_configure = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, vo_h, "sceVideoOutConfigureOutput");
             if (syms.fn_open && syms.fn_is_supported && syms.fn_configure) {
-                uint64_t slot_val = 0;
+                if (!sym_ready_try)
+                    sym_ready_try = tries + 1u;
                 if (!proc_read(pid, base + FORCE120_GOT_RVA, (uint8_t *)&slot_val, 8) &&
                     slot_val != 0)
+                    break;
+                if (tries + 1u - sym_ready_try >= FORCE120_GOT_GRACE)
                     break;
             }
         }
         if (*frozen) {
+            /* Let ld-elf run uninterrupted to load libSceVideoOut.sprx & relocate GOT. */
             kill((pid_t)pid, SIGCONT);
-            usleep(5000);
-            if (kill((pid_t)pid, SIGSTOP) != 0) {
-                *frozen = 0;
-                return 0;
-            }
-        } else {
-            usleep(5000);
+            *frozen = 0;
+            unfreezed_for_wait = 1;
         }
+        if (kill((pid_t)pid, 0) != 0)
+            return 0;
+        usleep(FORCE120_SYM_USEC);
     }
 
     if (!syms.fn_open || !syms.fn_is_supported || !syms.fn_configure) {
-        logmsg("WARN", "force120hz: libSceVideoOut symbols not ready");
+        logmsg("WARN", "force120hz: libSceVideoOut not ready after %u ms (vo_h=0x%x open=0x%llx supp=0x%llx cfg=0x%llx)",
+               tries * (FORCE120_SYM_USEC / 1000u), vo_h,
+               (unsigned long long)syms.fn_open,
+               (unsigned long long)syms.fn_is_supported,
+               (unsigned long long)syms.fn_configure);
         return 0;
     }
+    if (tries > 0)
+        logmsg("INFO", "force120hz: libSceVideoOut ready after %u ms (vo_h=0x%x)",
+               tries * (FORCE120_SYM_USEC / 1000u), vo_h);
+    if (unfreezed_for_wait && kill((pid_t)pid, SIGSTOP) == 0)
+        *frozen = 1;
 
-    if (proc_read(pid, base + FORCE120_SYM_RVA, cur_syms, (uint32_t)sizeof(cur_syms)) ||
-        proc_read(pid, cave_va, cur_cave, (uint32_t)sizeof(cur_cave))) {
-        logmsg("WARN", "force120hz: could not read cave/RELRO padding");
+    if (proc_read(pid, base + FORCE120_SYM_RVA, cur_syms, (uint32_t)sizeof(cur_syms))) {
+        logmsg("WARN", "force120hz: could not read RELRO padding");
         return 0;
     }
     sym_st = region_clean_or_matches(cur_syms, (const uint8_t *)&syms, sizeof(syms));
-    cave_st = region_clean_or_matches(cur_cave, FORCE120_CAVE, sizeof(FORCE120_CAVE));
-    if (sym_st < 0 || cave_st < 0) {
-        logmsg("WARN", "force120hz: unexpected bytes in cave/RELRO padding (sym=%d cave=%d)",
-               sym_st, cave_st);
+    if (sym_st < 0) {
+        logmsg("WARN", "force120hz: unexpected bytes in RELRO padding");
         return 0;
     }
+    if (find_force120_cave(pid, base, &cave_rva, want_cave, &cave_st) != 0)
+        return 0;
+    cave_va = base + cave_rva;
 
     if (sym_st == 0) {
         if (proc_write(pid, base + FORCE120_SYM_RVA, (const uint8_t *)&syms, (uint32_t)sizeof(syms)) ||
@@ -1370,10 +1449,10 @@ static int install_force120hz(uint32_t pid, uint64_t base, int *frozen, int *alr
         }
     }
     if (cave_st == 0) {
-        if (proc_write(pid, cave_va, FORCE120_CAVE, (uint32_t)sizeof(FORCE120_CAVE)) ||
+        if (proc_write(pid, cave_va, want_cave, (uint32_t)sizeof(want_cave)) ||
             proc_read(pid, cave_va, cur_cave, (uint32_t)sizeof(cur_cave)) ||
-            memcmp(cur_cave, FORCE120_CAVE, sizeof(FORCE120_CAVE))) {
-            logmsg("WARN", "force120hz: code cave write failed");
+            memcmp(cur_cave, want_cave, sizeof(want_cave))) {
+            logmsg("WARN", "force120hz: code cave write failed at 0x%x", cave_rva);
             return 0;
         }
     }
@@ -1383,7 +1462,8 @@ static int install_force120hz(uint32_t pid, uint64_t base, int *frozen, int *alr
 
     got_rc = patch_videoout_got(pid, base, syms.fn_open, cave_va, already);
     if (got_rc <= 0) {
-        logmsg("WARN", "force120hz: sceVideoOutOpen GOT slot not found");
+        logmsg("WARN", "force120hz: sceVideoOutOpen GOT slot not found (slot=0x%llx open=0x%llx)",
+               (unsigned long long)slot_val, (unsigned long long)syms.fn_open);
         return 0;
     }
     return 1;

@@ -66,6 +66,18 @@ int main(void) {
         assert(0x52 + (int8_t)FORCE120_CAVE[0x51] == 0x65);
         assert(0x5b + (int8_t)FORCE120_CAVE[0x5a] == 0x65);
         assert(FORCE120_CAVE[110] == 0xc3);
+        {
+            uint8_t alt[sizeof(FORCE120_CAVE)];
+            build_force120_cave(alt, 0x8f68000u);
+            memcpy(&d, &alt[10], 4);
+            assert((uint32_t)(0x8f68000u + 14u + (uint32_t)d) == FORCE120_SYM_RVA);
+            memcpy(&d, &alt[0x48], 4);
+            assert((uint32_t)(0x8f68000u + 0x50u + (uint32_t)d) == FORCE120_STATUS_RVA);
+            memcpy(&d, &alt[0x54], 4);
+            assert((uint32_t)(0x8f68000u + 0x59u + (uint32_t)d) == FORCE120_STATUS_RVA);
+            memcpy(&d, &alt[0x5d], 4);
+            assert((uint32_t)(0x8f68000u + 0x65u + (uint32_t)d) == FORCE120_STATUS_RVA);
+        }
         assert(parse_refresh_hz("auto", &hz) == 0 && hz == REFRESH_HZ_AUTO);
         assert(parse_refresh_hz(" AUTO # comment\n", &hz) == 0 && hz == REFRESH_HZ_AUTO);
         assert(parse_refresh_hz("60", &hz) == 0 && hz == REFRESH_HZ_60);
