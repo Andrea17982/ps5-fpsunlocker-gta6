@@ -9,7 +9,7 @@ On first run, the payload automatically creates `/data/gtavi-unlockfps/fps.txt` 
 ```ini
 fps=60
 res_pct=50
-refresh_hz=60
+refresh_hz=auto
 output_res=0
 motion_blur=1
 pro_highres=0
@@ -31,9 +31,9 @@ daemon=0
 
 | Option | Values | Default | What it does |
 | --- | --- | --- | --- |
-| **`fps`** | `30`–`120` | `60` | Target framerate cap. On a **60 Hz** TV: `30` locks to 30 FPS, `60` unlocks up to 60 FPS. On a **120 Hz** TV (with `refresh_hz=120`), you can also lock to `40` FPS or go above 60. |
+| **`fps`** | `30`–`120` | `60` | Target framerate cap. On a **60 Hz** TV: `30` locks to 30 FPS, `60` unlocks up to 60 FPS. On a **120 Hz** TV (with `refresh_hz=auto` or `120`), you can also lock to `40` FPS or go above 60. |
 | **`res_pct`** | `0`, or `25`–`100` | `50` | Internal rendering resolution (% of output). Lower = higher FPS, higher = sharper image. `50` = 1080p (default), `0` = game default. |
-| **`refresh_hz`** | `60` / `120` | `60` | Match your console's output refresh rate. Keep `60` on normal TVs; set **`120`** only if you force 120 Hz via [ps-patch-system](https://github.com/illusionyy/ps-patch-system) *(using `120` on a 60 Hz TV will cut FPS in half)*. |
+| **`refresh_hz`** | `auto` / `60` / `120` | `auto` | Built-in HDMI 120 Hz negotiation (no `ps-patch-system` needed — remove any previous `ps-patch-system` 120 Hz patch). **`auto`** (default) and **`120`** enable 120 Hz when supported and safely fall back to 60 Hz on 60 Hz TVs (load the payload **before** starting GTAVI); **`60`** keeps stock 60 Hz with no hook. |
 | **`output_res`** | `0` / `1440` / `1080` | `0` | *(Experimental)* Changes the game's output resolution (`0` = 4K, `1440` = 1440p, `1080` = 1080p) instead of upscaling to 4K. Useful for 1080p/1440p monitors or extra FPS. |
 | **`motion_blur`** | `0` / `1` | `1` | `1` = game default; `0` = disables motion blur for a noticeably sharper image in motion (especially at `res_pct=50`) plus a small GPU savings. |
 

@@ -4,7 +4,7 @@
  *
  * What this payload does:
  *   - loads settings from /data/gtavi-unlockfps/fps.txt (defaults: fps=60,
- *     res_pct=50 [1920x1080 internal on 4K], close_fix=1),
+ *     res_pct=50 [1920x1080 internal on 4K], refresh_hz=auto, close_fix=1),
  *   - watches eboot.bin processes strictly for supported GTAVI Title IDs
  *     without touching memory of any other app or system process,
  *   - resolves eboot.bin's ASLR base address and verifies 64 bytes of context
@@ -13,8 +13,10 @@
  *     to 1/3000s (1.0x speed), and scales TAA2U (PS5) & PSSR (PS5 Pro) with
  *     multiple-of-4 resolution rounding,
  *   - fixes the CE-108255-1 close-game error (SPACECHECK00.dat bypass),
- *   - supports optional boot-time tweaks via SIGSTOP/SIGCONT freeze (120 Hz
- *     flip-rate dividers, output_res, pro_highres, base_highres, pro_rt_half,
+ *   - negotiates HDMI 120 Hz automatically via a fast direct-GOT
+ *     sceVideoOutOpen hook with safe 60 Hz fallback (refresh_hz=auto/120),
+ *   - supports optional boot-time tweaks via SIGSTOP/SIGCONT freeze
+ *     (output_res, pro_highres, base_highres, pro_rt_half,
  *     pro_taa2u, low_shadows 1-3, low_reflections, low_volumetric, lod_scale,
  *     low_bvh, motion_blur) and background daemon mode,
  *   - uses DMAP page-table writes on FW >= 8.40 (or mdbg_copyin on older FW).
@@ -44,7 +46,7 @@
 #include <ps5/mdbg.h>
 #endif
 
-#define TOOL_VERSION "1.18"
+#define TOOL_VERSION "1.20"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -66,8 +68,14 @@ static const char *const WANT_TITLE_IDS[] = {
 #define MIN_RES_PCT         25u
 #define MAX_RES_PCT         100u
 
-/* Refresh rate assumed by sceVideoOutSetFlipRate divider (60 = stock, 120 = forced 120 Hz). */
-#define DEFAULT_REFRESH_HZ  60u
+/* Display refresh rate mode:
+ *   auto (0) = negotiate HDMI 120 Hz on boot if supported, else stay at 60 Hz
+ *   60       = stock 60 Hz (no sceVideoOutOpen hook)
+ *   120      = negotiate HDMI 120 Hz on boot (safe fallback to 60 Hz if unsupported) */
+#define REFRESH_HZ_AUTO     0u
+#define REFRESH_HZ_60       60u
+#define REFRESH_HZ_120      120u
+#define DEFAULT_REFRESH_HZ  REFRESH_HZ_AUTO
 
 /* Optional swapchain output buffer resolution:
  * 0 = stock 4K (3840x2160), 1440 = 2560x1440, 1080 = 1920x1080 (experimental). */
@@ -91,7 +99,8 @@ static const char *const WANT_TITLE_IDS[] = {
 #define HEAP_PAGES_STOCK    0x3550u
 #define HEAP_PAGES_ARRAY    0x4000u    /* stock page pointer array 0xe3d1f50 capacity    */
 #define NEW_ARRAY_RVA       0xdb10000u /* unused zero region (no code refs) for the array */
-#define NEW_ARRAY_END_RVA   0xdc87000u
+/* Keep 0xdc86000..0xdc86fff free for runtime status (120 Hz result at 0xdc86600). */
+#define NEW_ARRAY_END_RVA   0xdc86000u
 #define HEAP_PAGES_MAX      ((NEW_ARRAY_END_RVA - NEW_ARRAY_RVA) / 8u)
 #define LEA1_RVA            0x3e0fb7eu /* lea r15, [page array] (heap creation)          */
 #define LEA2_RVA            0x85310e3u /* lea rcx, [page array] (per-frame page mapping) */
@@ -235,6 +244,65 @@ static const uint32_t POOL_RVAS[10] = {
 #define G_MIN_FRAME_SEC_RVA       0xabab49cu /* float: fwTimer min dt   */
 #define G_TARGET_FRAME_SEC_RVA    0xabab4a0u /* float: fwTimer floor dt */
 #define G_MOTION_BLUR_RVA         0xc62c3ecu /* uint8_t: MotionBlur     */
+
+/* Built-in HDMI 120 Hz negotiation via sceVideoOutOpen GOT hook:
+ *   - 24-byte read-only symbol table in RELRO padding (0xa3eda00, untouched by crt0)
+ *   - 111-byte wrapper cave in .text tail padding (0x8f69500)
+ *   - 4-byte status in .bss (0xdc86600): 0 = pending, 1 = 120 Hz active, 2 = 60 Hz fallback */
+#define FORCE120_CAVE_RVA   0x8f69500u
+#define FORCE120_SYM_RVA    0xa3eda00u
+#define FORCE120_STATUS_RVA 0xdc86600u
+#define FORCE120_GOT_RVA    0xa3eaa00u /* known sceVideoOutOpen GOT slot (01.002.001) */
+#define FORCE120_GOT_START  0x9ecc000u /* fallback scan range (.data.rel.ro / GOT)    */
+#define FORCE120_GOT_END    0xa3ed000u
+#define FORCE120_WAIT_TRIES 300u       /* 300 * 50 ms = 15 s wait for sceVideoOutOpen */
+#define FORCE120_WAIT_USEC  50000u
+
+struct force120_syms {
+    uint64_t fn_open;         /* +0x00: sceVideoOutOpen             */
+    uint64_t fn_is_supported; /* +0x08: sceVideoOutIsOutputSupported */
+    uint64_t fn_configure;    /* +0x10: sceVideoOutConfigureOutput  */
+};
+_Static_assert(sizeof(struct force120_syms) == 24, "force120_syms must be 24 bytes");
+
+/* 111-byte x86-64 wrapper at 0x8f69500:
+ *   handle = fn_open(rdi, rsi, rdx, rcx);
+ *   if (handle >= 0) {
+ *       if (fn_is_supported(handle, 15, 0, 0, 0) > 0 &&
+ *           fn_configure(handle, 15, 0, 0, 0) >= 0)
+ *           *(uint32_t *)(base + 0xdc86600) = 1;
+ *       else if (*(uint32_t *)(base + 0xdc86600) == 0)
+ *           *(uint32_t *)(base + 0xdc86600) = 2;
+ *   }
+ *   return handle; */
+static const uint8_t FORCE120_CAVE[111] = {
+    0x53, 0x41, 0x54, 0x48, 0x83, 0xec, 0x08,
+    0x4c, 0x8d, 0x25, 0xf2, 0x44, 0x48, 0x01,
+    0x41, 0xff, 0x14, 0x24,
+    0x89, 0xc3,
+    0x85, 0xdb,
+    0x78, 0x4d,
+    0x89, 0xdf,
+    0xbe, 0x0f, 0x00, 0x00, 0x00,
+    0x31, 0xd2, 0x31, 0xc9, 0x45, 0x31, 0xc0,
+    0x41, 0xff, 0x54, 0x24, 0x08,
+    0x85, 0xc0,
+    0x7e, 0x23,
+    0x89, 0xdf,
+    0xbe, 0x0f, 0x00, 0x00, 0x00,
+    0x31, 0xd2, 0x31, 0xc9, 0x45, 0x31, 0xc0,
+    0x41, 0xff, 0x54, 0x24, 0x10,
+    0x85, 0xc0,
+    0x78, 0x0c,
+    0xc7, 0x05, 0xb0, 0xd0, 0xd1, 0x04, 0x01, 0x00, 0x00, 0x00,
+    0xeb, 0x13,
+    0x83, 0x3d, 0xa7, 0xd0, 0xd1, 0x04, 0x00,
+    0x75, 0x0a,
+    0xc7, 0x05, 0x9b, 0xd0, 0xd1, 0x04, 0x02, 0x00, 0x00, 0x00,
+    0x89, 0xd8,
+    0x48, 0x83, 0xc4, 0x08,
+    0x41, 0x5c, 0x5b, 0xc3
+};
 
 #define CTX_OFF 32u
 
@@ -479,10 +547,11 @@ static const uint8_t MOTION_BLUR2_CTX[64] = {
 
 #define LOCK_PORT 47961 /* loopback UDP port held as a single-instance lock */
 
-#define POLL_USEC      100000u /* 100 ms: fast enough to beat render init, gentle on shell */
-#define FAST_POLL_USEC 1000u   /* 1 ms with pro_highres: freeze GTAVI before its heap init */
-#define IDLE_POLL_USEC 500000u /* 500 ms: daemon sleep while GTAVI is already patched */
-#define WAIT_POLLS     6000u   /* 6000 * 100 ms = 10 min (one-shot mode) */
+#define POLL_USEC       100000u /* 100 ms: gentle polling when no boot freeze is needed */
+#define EARLY_POLL_USEC 50000u  /* 50 ms: catches sceVideoOutOpen / ApplySettings gently */
+#define FAST_POLL_USEC  1000u   /* 1 ms: only for pro_highres / base_highres heap init */
+#define IDLE_POLL_USEC  500000u /* 500 ms: daemon sleep while GTAVI is already patched */
+#define WAIT_TIMEOUT_MS 600000ul /* 10 min one-shot wait timeout */
 #define LIST_TRIES    5u
 #define RESOLVE_TRIES 60u     /* 60 * 100 ms = 6 s for eboot mapping */
 #define RESOLVE_USEC  100000u
@@ -607,6 +676,29 @@ static int lock_instance(void) {
 
 /* -------------------------------------------------------------- settings */
 
+static const char *refresh_hz_str(uint32_t hz) {
+    if (hz == REFRESH_HZ_AUTO) return "auto";
+    if (hz == REFRESH_HZ_120)  return "120";
+    return "60";
+}
+
+static int parse_refresh_hz(const char *s, uint32_t *out) {
+    int v;
+    while (*s == ' ' || *s == '\t')
+        s++;
+    if ((s[0] == 'a' || s[0] == 'A') && (s[1] == 'u' || s[1] == 'U') &&
+        (s[2] == 't' || s[2] == 'T') && (s[3] == 'o' || s[3] == 'O') &&
+        (s[4] == '\0' || s[4] == '\n' || s[4] == '\r' ||
+         s[4] == ' ' || s[4] == '\t' || s[4] == '#')) {
+        *out = REFRESH_HZ_AUTO;
+        return 0;
+    }
+    v = atoi(s);
+    if (v == 60)  { *out = REFRESH_HZ_60;  return 0; }
+    if (v == 120) { *out = REFRESH_HZ_120; return 0; }
+    return -1;
+}
+
 static void load_settings(void) {
     char line[128];
     int saw_res_pct = 0;
@@ -654,8 +746,8 @@ static void load_settings(void) {
                        "fps=%u\n"
                        "# res_pct: internal render resolution %% (0=stock, 50=1080p default, 25..100)\n"
                        "res_pct=%u\n"
-                       "# refresh_hz: 60=standard TV (default), 120=only when forcing 120 Hz via ps-patch-system\n"
-                       "refresh_hz=%u\n"
+                       "# refresh_hz: auto=enable 120 Hz if display supports it (default), 60=60 Hz, 120=120 Hz (safe 60 Hz fallback)\n"
+                       "refresh_hz=%s\n"
                        "# output_res: output resolution (0=4K default, 1440=1440p, 1080=1080p, experimental)\n"
                        "output_res=%u\n"
                        "# motion_blur: 1=game default, 0=disable motion blur (sharper image at lower res_pct)\n"
@@ -689,7 +781,7 @@ static void load_settings(void) {
                        "# daemon: 0=patch once and exit (default), 1=stay in background across game restarts\n"
                        "daemon=%u\n",
                        TOOL_VERSION,
-                       DEFAULT_FPS, DEFAULT_RES_PCT, DEFAULT_REFRESH_HZ, DEFAULT_OUTPUT_RES,
+                       DEFAULT_FPS, DEFAULT_RES_PCT, refresh_hz_str(DEFAULT_REFRESH_HZ), DEFAULT_OUTPUT_RES,
                        DEFAULT_MOTION_BLUR, DEFAULT_PRO_HIGHRES, DEFAULT_PRO_RT_HALF,
                        DEFAULT_PRO_TAA2U, DEFAULT_LOW_SHADOWS, DEFAULT_LOW_REFLECTIONS,
                        DEFAULT_LOW_VOLUMETRIC, DEFAULT_LOD_SCALE, DEFAULT_LOW_BVH,
@@ -720,11 +812,12 @@ static void load_settings(void) {
                        v, MIN_RES_PCT, MAX_RES_PCT);
             }
         } else if (!strncmp(line, "refresh_hz", 10)) {
+            uint32_t hz = 0;
             saw_refresh_hz = 1;
-            if (v == 60 || v == 120) {
-                g_refresh_hz = (uint32_t)v;
+            if (!parse_refresh_hz(eq + 1, &hz)) {
+                g_refresh_hz = hz;
             } else {
-                logmsg("WARN", "ignoring refresh_hz=%d (must be 60 or 120)", v);
+                logmsg("WARN", "ignoring invalid refresh_hz (must be auto, 60, or 120)");
             }
         } else if (!strncmp(line, "output_res", 10)) {
             saw_output_res = 1;
@@ -840,9 +933,9 @@ static void load_settings(void) {
                 logmsg("INFO", "appended default res_pct=%u to %s", DEFAULT_RES_PCT, CONF_PATH);
             }
             if (!saw_refresh_hz) {
-                fprintf(f, "# refresh_hz: 60=standard TV (default), 120=only when forcing 120 Hz via ps-patch-system\n"
-                           "refresh_hz=%u\n", DEFAULT_REFRESH_HZ);
-                logmsg("INFO", "appended default refresh_hz=%u to %s", DEFAULT_REFRESH_HZ, CONF_PATH);
+                fprintf(f, "# refresh_hz: auto=enable 120 Hz if display supports it (default), 60=60 Hz, 120=120 Hz (safe 60 Hz fallback)\n"
+                           "refresh_hz=%s\n", refresh_hz_str(DEFAULT_REFRESH_HZ));
+                logmsg("INFO", "appended default refresh_hz=%s to %s", refresh_hz_str(DEFAULT_REFRESH_HZ), CONF_PATH);
             }
             if (!saw_output_res) {
                 fprintf(f, "# output_res: output resolution (0=4K default, 1440=1440p, 1080=1080p, experimental)\n"
@@ -1126,6 +1219,12 @@ static void update_live_globals(uint32_t pid, uint64_t base) {
         logmsg("WARN", "could not update fwTimer floor globals");
     }
 
+    if (!g_motion_blur) {
+        uint8_t zero = 0;
+        if (!proc_write(pid, base + G_MOTION_BLUR_RVA, &zero, 1))
+            logmsg("OK", "disabled live MotionBlur global");
+    }
+
     if (proc_read(pid, base + G_TARGET_FRAMETIME_US_RVA, buf, 4))
         return;
     cur_us = (uint32_t)buf[0] | ((uint32_t)buf[1] << 8) |
@@ -1140,13 +1239,183 @@ static void update_live_globals(uint32_t pid, uint64_t base) {
     } else {
         logmsg("WARN", "could not update live g_TargetFrameTimeUs (non-fatal)");
     }
-
-    if (!g_motion_blur) {
-        uint8_t zero = 0;
-        if (!proc_write(pid, base + G_MOTION_BLUR_RVA, &zero, 1))
-            logmsg("OK", "disabled live MotionBlur global");
-    }
 }
+
+static void trigger_fliprate_recalc(uint32_t pid, uint64_t base) {
+    uint8_t auto_lock = 0xffu;
+    if (!proc_write(pid, base + G_REQUESTED_FRAMELOCK_RVA, &auto_lock, 1))
+        logmsg("OK", "triggered SetFlipRate recalculation for 120 Hz");
+}
+
+#ifndef HOST_TEST
+static int region_clean_or_matches(const uint8_t *cur, const uint8_t *want, size_t len) {
+    size_t i;
+    int all_zero = 1, all_cc = 1;
+    if (!memcmp(cur, want, len))
+        return 1;
+    for (i = 0; i < len; i++) {
+        if (cur[i] != 0x00) all_zero = 0;
+        if (cur[i] != 0xcc) all_cc = 0;
+    }
+    return (all_zero || all_cc) ? 0 : -1;
+}
+
+static int patch_videoout_got(uint32_t pid, uint64_t base,
+                              uint64_t fn_open, uint64_t cave_va, int *already) {
+    uint64_t val = 0, readback = 0;
+    uint64_t page[512];
+    uint32_t off;
+    size_t i;
+    int patched = 0;
+
+    if (!proc_read(pid, base + FORCE120_GOT_RVA, (uint8_t *)&val, 8)) {
+        if (val == cave_va) {
+            *already = 1;
+            return 1;
+        }
+        if (val == fn_open) {
+            if (!proc_write(pid, base + FORCE120_GOT_RVA, (const uint8_t *)&cave_va, 8) &&
+                !proc_read(pid, base + FORCE120_GOT_RVA, (uint8_t *)&readback, 8) &&
+                readback == cave_va) {
+                logmsg("OK", "force120hz: hooked GOT slot 0x%x -> 0x%llx",
+                       FORCE120_GOT_RVA, (unsigned long long)cave_va);
+                return 1;
+            }
+            return -1;
+        }
+    }
+
+    for (off = FORCE120_GOT_START; off < FORCE120_GOT_END; off += (uint32_t)sizeof(page)) {
+        if (proc_read(pid, base + off, (uint8_t *)page, (uint32_t)sizeof(page)))
+            continue;
+        for (i = 0; i < 512; i++) {
+            uint64_t slot_va = base + off + (uint64_t)(i * 8u);
+            if (page[i] == cave_va) {
+                *already = 1;
+                patched++;
+            } else if (page[i] == fn_open) {
+                if (!proc_write(pid, slot_va, (const uint8_t *)&cave_va, 8) &&
+                    !proc_read(pid, slot_va, (uint8_t *)&readback, 8) &&
+                    readback == cave_va)
+                    patched++;
+            }
+        }
+    }
+    if (patched > 0 && !*already)
+        logmsg("OK", "force120hz: hooked %d GOT slot(s) via scan -> 0x%llx",
+               patched, (unsigned long long)cave_va);
+    return patched;
+}
+
+static int install_force120hz(uint32_t pid, uint64_t base, int *frozen, int *already) {
+    struct force120_syms syms;
+    uint8_t cur_cave[sizeof(FORCE120_CAVE)];
+    uint8_t cur_syms[sizeof(syms)];
+    uint8_t zero4[4] = { 0, 0, 0, 0 };
+    uint64_t cave_va = base + FORCE120_CAVE_RVA;
+    uint32_t vo_h = 0;
+    unsigned tries;
+    int cave_st, sym_st, got_rc;
+
+    memset(&syms, 0, sizeof(syms));
+    for (tries = 0; tries < 20; tries++) {
+        vo_h = 0;
+        if (kernel_dynlib_handle((pid_t)pid, "libSceVideoOut.sprx", &vo_h) == 0 && vo_h != 0) {
+            syms.fn_open = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, vo_h, "sceVideoOutOpen");
+            syms.fn_is_supported = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, vo_h, "sceVideoOutIsOutputSupported");
+            syms.fn_configure = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, vo_h, "sceVideoOutConfigureOutput");
+            if (syms.fn_open && syms.fn_is_supported && syms.fn_configure) {
+                uint64_t slot_val = 0;
+                if (!proc_read(pid, base + FORCE120_GOT_RVA, (uint8_t *)&slot_val, 8) &&
+                    slot_val != 0)
+                    break;
+            }
+        }
+        if (*frozen) {
+            kill((pid_t)pid, SIGCONT);
+            usleep(5000);
+            if (kill((pid_t)pid, SIGSTOP) != 0) {
+                *frozen = 0;
+                return 0;
+            }
+        } else {
+            usleep(5000);
+        }
+    }
+
+    if (!syms.fn_open || !syms.fn_is_supported || !syms.fn_configure) {
+        logmsg("WARN", "force120hz: libSceVideoOut symbols not ready");
+        return 0;
+    }
+
+    if (proc_read(pid, base + FORCE120_SYM_RVA, cur_syms, (uint32_t)sizeof(cur_syms)) ||
+        proc_read(pid, cave_va, cur_cave, (uint32_t)sizeof(cur_cave))) {
+        logmsg("WARN", "force120hz: could not read cave/RELRO padding");
+        return 0;
+    }
+    sym_st = region_clean_or_matches(cur_syms, (const uint8_t *)&syms, sizeof(syms));
+    cave_st = region_clean_or_matches(cur_cave, FORCE120_CAVE, sizeof(FORCE120_CAVE));
+    if (sym_st < 0 || cave_st < 0) {
+        logmsg("WARN", "force120hz: unexpected bytes in cave/RELRO padding (sym=%d cave=%d)",
+               sym_st, cave_st);
+        return 0;
+    }
+
+    if (sym_st == 0) {
+        if (proc_write(pid, base + FORCE120_SYM_RVA, (const uint8_t *)&syms, (uint32_t)sizeof(syms)) ||
+            proc_read(pid, base + FORCE120_SYM_RVA, cur_syms, (uint32_t)sizeof(cur_syms)) ||
+            memcmp(cur_syms, &syms, sizeof(syms))) {
+            logmsg("WARN", "force120hz: RELRO symbol table write failed");
+            return 0;
+        }
+    }
+    if (cave_st == 0) {
+        if (proc_write(pid, cave_va, FORCE120_CAVE, (uint32_t)sizeof(FORCE120_CAVE)) ||
+            proc_read(pid, cave_va, cur_cave, (uint32_t)sizeof(cur_cave)) ||
+            memcmp(cur_cave, FORCE120_CAVE, sizeof(FORCE120_CAVE))) {
+            logmsg("WARN", "force120hz: code cave write failed");
+            return 0;
+        }
+    }
+
+    if (sym_st == 0 || cave_st == 0)
+        proc_write(pid, base + FORCE120_STATUS_RVA, zero4, 4);
+
+    got_rc = patch_videoout_got(pid, base, syms.fn_open, cave_va, already);
+    if (got_rc <= 0) {
+        logmsg("WARN", "force120hz: sceVideoOutOpen GOT slot not found");
+        return 0;
+    }
+    return 1;
+}
+
+static uint32_t wait_force120hz_result(uint32_t pid, uint64_t base) {
+    unsigned t;
+    uint8_t buf[4];
+    for (t = 0; t < FORCE120_WAIT_TRIES; t++) {
+        uint32_t st = 0;
+        if (kill((pid_t)pid, 0) != 0)
+            return 0;
+        if (!proc_read(pid, base + FORCE120_STATUS_RVA, buf, 4)) {
+            st = (uint32_t)buf[0] | ((uint32_t)buf[1] << 8) |
+                 ((uint32_t)buf[2] << 16) | ((uint32_t)buf[3] << 24);
+            if (st == 1u || st == 2u)
+                return st;
+        }
+        usleep(FORCE120_WAIT_USEC);
+    }
+    return 0;
+}
+#else
+static int install_force120hz(uint32_t pid, uint64_t base, int *frozen, int *already) {
+    (void)pid; (void)base; (void)frozen; (void)already; (void)FORCE120_CAVE;
+    return 0;
+}
+static uint32_t wait_force120hz_result(uint32_t pid, uint64_t base) {
+    (void)pid; (void)base;
+    return 0;
+}
+#endif
 
 static int is_skipped_pid(const uint32_t *skipped, unsigned n, uint32_t pid) {
     unsigned i;
@@ -1259,11 +1528,19 @@ static void apply_optional_site(uint32_t pid, uint64_t base,
     }
 }
 
-static void format_opt_flags(char *buf, size_t sz) {
+static void format_opt_flags(char *buf, size_t sz, int hz_active) {
     size_t len = 0;
     buf[0] = '\0';
-    if (g_refresh_hz == 120)
+    if (hz_active < 0) {
+        if (g_refresh_hz == REFRESH_HZ_AUTO)
+            len += (size_t)snprintf(buf + len, sz - len, ", 120Hz Auto");
+        else if (g_refresh_hz == REFRESH_HZ_120)
+            len += (size_t)snprintf(buf + len, sz - len, ", 120Hz");
+    } else if (hz_active == 1) {
         len += (size_t)snprintf(buf + len, sz - len, ", 120Hz");
+    } else if (g_refresh_hz != REFRESH_HZ_60) {
+        len += (size_t)snprintf(buf + len, sz - len, ", 60Hz");
+    }
     if (g_output_res == 1440 || g_output_res == 1080)
         len += (size_t)snprintf(buf + len, sz - len, ", Out %up", g_output_res);
     if (g_pro_rt_half)
@@ -1820,11 +2097,12 @@ static int apply_base_highres_heap(uint32_t pid, uint64_t base) {
 }
 
 static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_open,
-                               struct patch_bundle *b) {
+                               int *frozen, struct patch_bundle *b) {
     uint64_t base = 0;
     int already1 = 0, already2 = 0, already_ts = 0, already_ts2 = 0;
     int taa2u_applied = 0, taa2u_alr = 0;
-    int hz_alr = 0, out_alr = 0, rt_half_alr = 0;
+    int hz_alr = 0, force120_hooked = 0, force120_alr = 0, hz_active = 0;
+    int out_alr = 0, rt_half_alr = 0;
     int close_alr = 0, pro_taa2u_alr = 0, low_shad_alr = 0, low_shad2_alr = 0, rt_shad_alr = 0;
     int low_refl_alr = 0, low_vol_alr = 0, lod_alr = 0, low_bvh_alr = 0, mb_alr = 0;
     unsigned long found_ms = elapsed_ms();
@@ -1916,17 +2194,60 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     apply_optional_site(pid, base, &b->timestep, &already_ts);
     apply_optional_site(pid, base, &b->timestep2, &already_ts2);
 
-    if (g_refresh_hz == 120)
-        apply_site_group(pid, base, b->hz, 6, "refresh_hz_120", &hz_alr);
     if (g_close_fix)
         apply_optional_site(pid, base, &b->close_fix, &close_alr);
 
-    update_live_globals(pid, base);
-    logmsg("OK", "all patches applied in %lu ms", elapsed_ms() - found_ms);
+    if (g_refresh_hz != REFRESH_HZ_60) {
+        uint8_t tmp[4];
+        uint32_t prev_st = 0, cur_us = 0;
+        if (!proc_read(pid, base + FORCE120_STATUS_RVA, tmp, 4))
+            prev_st = (uint32_t)tmp[0] | ((uint32_t)tmp[1] << 8) |
+                      ((uint32_t)tmp[2] << 16) | ((uint32_t)tmp[3] << 24);
+        if (!proc_read(pid, base + G_TARGET_FRAMETIME_US_RVA, tmp, 4))
+            cur_us = (uint32_t)tmp[0] | ((uint32_t)tmp[1] << 8) |
+                     ((uint32_t)tmp[2] << 16) | ((uint32_t)tmp[3] << 24);
+        if (prev_st == 1u) {
+            hz_active = 1;
+            force120_alr = 1;
+            apply_site_group(pid, base, b->hz, 6, "refresh_hz_120", &hz_alr);
+        } else if (prev_st == 2u) {
+            force120_alr = 1;
+            logmsg("INFO", "force120hz: already negotiated 60 Hz fallback for this session");
+        } else if (already_open && cur_us != 0) {
+            logmsg("WARN", "force120hz: GTAVI already open; start GTAVI after this payload for 120 Hz");
+        } else {
+            force120_hooked = install_force120hz(pid, base, frozen, &force120_alr);
+        }
+    }
 
-    format_opt_flags(flags, sizeof(flags));
+    update_live_globals(pid, base);
+    logmsg("OK", "boot patches applied in %lu ms", elapsed_ms() - found_ms);
+
+#ifndef HOST_TEST
+    if (*frozen) {
+        if (kill((pid_t)pid, SIGCONT))
+            logmsg("WARN", "SIGCONT to pid %u failed", pid);
+        *frozen = 0;
+    }
+#endif
+
+    if (force120_hooked) {
+        uint32_t st = wait_force120hz_result(pid, base);
+        if (st == 1u) {
+            hz_active = 1;
+            logmsg("OK", "force120hz: HDMI 120 Hz active; applying 120 Hz flip-rate dividers");
+            if (apply_site_group(pid, base, b->hz, 6, "refresh_hz_120", &hz_alr))
+                trigger_fliprate_recalc(pid, base);
+        } else if (st == 2u) {
+            logmsg("INFO", "force120hz: display does not support 120 Hz; staying at 60 Hz");
+        } else {
+            logmsg("WARN", "force120hz: timed out waiting for sceVideoOutOpen; staying at 60 Hz");
+        }
+    }
+
+    format_opt_flags(flags, sizeof(flags), hz_active);
     if (already1 && already2 && (!g_res_pct || taa2u_alr) &&
-        (g_refresh_hz != 120 || hz_alr) && (!g_output_res || out_alr) &&
+        (!hz_active || (hz_alr && force120_alr)) && (!g_output_res || out_alr) &&
         (!g_pro_rt_half || rt_half_alr) && (!g_close_fix || close_alr) &&
         (!g_pro_taa2u || pro_taa2u_alr) && (!g_low_shadows || low_shad_alr) &&
         (g_low_shadows < 2 || low_shad2_alr) && (g_low_shadows < 3 || rt_shad_alr) &&
@@ -1943,8 +2264,12 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     return EXIT_OK;
 }
 
+static int need_fast_poll(void) {
+    return g_heap_pages != 0 || g_base_highres != 0;
+}
+
 static int need_early_freeze(void) {
-    return g_heap_pages != 0 || g_base_highres != 0 || g_output_res != 0 ||
+    return need_fast_poll() || g_refresh_hz != REFRESH_HZ_60 || g_output_res != 0 ||
            g_pro_rt_half != 0 || g_pro_taa2u != 0 || g_low_shadows != 0 ||
            g_low_reflections != 0 || g_low_volumetric != 0 || g_lod_scale != 0 ||
            g_low_bvh != 0 || g_motion_blur == 0;
@@ -1957,6 +2282,7 @@ int main(void) {
     unsigned skipped_n = 0, proc_n = 0, i;
     uint32_t patched_pid = 0;
     unsigned poll = 0, fails = 0;
+    unsigned long last_wait_log = 0;
     int first_session = 1;
     char flags[160];
 
@@ -1971,8 +2297,8 @@ int main(void) {
     }
     log_open();
     load_settings();
-    logmsg("INFO", "gtavi-unlockfps v%s started (fps=%u, res_pct=%u%%, hz=%u, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, close=%u, daemon=%u)",
-           TOOL_VERSION, g_target_fps, g_res_pct, g_refresh_hz, g_output_res, g_motion_blur,
+    logmsg("INFO", "gtavi-unlockfps v%s started (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, close=%u, daemon=%u)",
+           TOOL_VERSION, g_target_fps, g_res_pct, refresh_hz_str(g_refresh_hz), g_output_res, g_motion_blur,
            g_pro_highres, g_pro_rt_half, g_pro_taa2u, g_low_shadows, g_low_reflections,
            g_low_volumetric, g_lod_scale, g_low_bvh, g_base_highres, g_close_fix, g_daemon);
 #ifndef HOST_TEST
@@ -1981,7 +2307,7 @@ int main(void) {
 #endif
 
     build_patches(&patches);
-    format_opt_flags(flags, sizeof(flags));
+    format_opt_flags(flags, sizeof(flags), -1);
 
     if (g_daemon) {
         if (g_res_pct > 0)
@@ -1995,8 +2321,7 @@ int main(void) {
             notify("ready (Res stock%s). Start GTAVI within 10 min.", flags);
     }
 
-    for (poll = 0; g_daemon || (need_early_freeze() ? elapsed_ms() < WAIT_POLLS * (POLL_USEC / 1000u)
-                                                    : poll < WAIT_POLLS); poll++) {
+    for (poll = 0; g_daemon || elapsed_ms() < WAIT_TIMEOUT_MS; poll++) {
         uint32_t pid = 0;
         char titleid[16] = "?";
 
@@ -2050,8 +2375,8 @@ int main(void) {
             if (!first_session) {
                 load_settings();
                 build_patches(&patches);
-                logmsg("INFO", "reloaded settings for new launch (fps=%u, res_pct=%u%%, hz=%u, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, close=%u, daemon=%u)",
-                       g_target_fps, g_res_pct, g_refresh_hz, g_output_res, g_motion_blur,
+                logmsg("INFO", "reloaded settings for new launch (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, close=%u, daemon=%u)",
+                       g_target_fps, g_res_pct, refresh_hz_str(g_refresh_hz), g_output_res, g_motion_blur,
                        g_pro_highres, g_pro_rt_half, g_pro_taa2u, g_low_shadows, g_low_reflections,
                        g_low_volumetric, g_lod_scale, g_low_bvh, g_base_highres, g_close_fix, g_daemon);
             }
@@ -2064,7 +2389,7 @@ int main(void) {
             if (freeze_req)
                 logmsg(frozen ? "OK" : "WARN", "GTAVI pid %u %s", pid,
                        frozen ? "frozen for early boot patches" : "could not be frozen");
-            rc = patch_gtavi_session(pid, titleid, first_session && poll == 0, &patches);
+            rc = patch_gtavi_session(pid, titleid, first_session && poll == 0, &frozen, &patches);
 #ifndef HOST_TEST
             if (frozen && kill((pid_t)pid, SIGCONT))
                 logmsg("WARN", "SIGCONT to pid %u failed", pid);
@@ -2077,9 +2402,12 @@ int main(void) {
             continue;
         }
 
-        if (!g_daemon && !need_early_freeze() && poll && poll % 300u == 0)
-            logmsg("INFO", "still waiting for GTAVI (%u s)", poll / 10u);
-        usleep(need_early_freeze() ? FAST_POLL_USEC : POLL_USEC);
+        if (!g_daemon && !need_fast_poll() && elapsed_ms() - last_wait_log >= 30000ul) {
+            last_wait_log = elapsed_ms();
+            logmsg("INFO", "still waiting for GTAVI (%lu s)", last_wait_log / 1000ul);
+        }
+        usleep(need_fast_poll() ? FAST_POLL_USEC :
+               (need_early_freeze() ? EARLY_POLL_USEC : POLL_USEC));
     }
 
     notify("GTAVI was not started within 10 min. Closed.");

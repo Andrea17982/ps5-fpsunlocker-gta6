@@ -24,12 +24,12 @@ daemon=1
 ```ini
 fps=40
 res_pct=55
-refresh_hz=120
+refresh_hz=auto
 output_res=0
 pro_rt_half=0
 daemon=1
 ```
-* **Requires forcing 120 Hz output externally via [ps-patch-system](https://github.com/illusionyy/ps-patch-system)** (GTAVI does not switch HDMI to 120 Hz on its own; setting `refresh_hz=120` on a 60 Hz signal will cap FPS to 20).
+* **Built-in 120 Hz output** — no external `ps-patch-system` needed (enable **120 Hz Output → Automatic** in PS5 Settings, remove any old `ps-patch-system` 120 Hz patch, and load the payload **before** starting GTAVI; automatically falls back to 60 Hz on 60 Hz TVs).
 * Locks hardware V-Sync to an even **`40.00 FPS`** (`120 / 3`) at **`2112×1188` → `TAA2U` 4K** (`res_pct=50` if you want extra headroom in dense city scenes).
 
 ### 3. Locked 30 FPS on 60 Hz TV *(Rock-Solid Frame Pacing & Cooler Temps)*
@@ -74,12 +74,12 @@ daemon=1
 ```ini
 fps=40
 res_pct=60
-refresh_hz=120
+refresh_hz=auto
 output_res=0
 pro_rt_half=0
 daemon=1
 ```
-* **Requires forcing 120 Hz output externally via [ps-patch-system](https://github.com/illusionyy/ps-patch-system)** (GTAVI does not switch HDMI to 120 Hz on its own; setting `refresh_hz=120` on a 60 Hz signal will cap FPS to 20). Locks hardware V-Sync to an even **`40.00 FPS`** (`120 / 3`) at **`2304×1296` → PSSR 4K**.
+* **Built-in 120 Hz output** — no external `ps-patch-system` needed (enable **120 Hz Output → Automatic** in PS5 Settings, remove any old `ps-patch-system` 120 Hz patch, and load the payload **before** starting GTAVI; automatically falls back to 60 Hz on 60 Hz TVs). Locks hardware V-Sync to an even **`40.00 FPS`** (`120 / 3`) at **`2304×1296` → PSSR 4K**.
 
 ### 3. Maximum FPS on PS5 Pro *(Experimental)*
 ```ini
@@ -96,13 +96,13 @@ daemon=1
 ```ini
 fps=40
 res_pct=80
-refresh_hz=120
+refresh_hz=auto
 output_res=0
 pro_rt_half=0
 daemon=0
 pro_highres=1
 ```
-* **`3072x1728` -> PSSR 4K** with full-res RT. `fps=40` needs forced 120 Hz (see preset 2); otherwise use `fps=30`, `refresh_hz=60`.
+* **`3072x1728` -> PSSR 4K** with full-res RT. `fps=40` uses built-in 120 Hz on 120 Hz displays (see preset 2); on 60 Hz TVs use `fps=30`, `refresh_hz=60`.
 * `pro_highres=1` enlarges the render heaps that cause the `67%+` crash (`0x08930da7`) and takes the memory from the main pool. Load the payload **before** starting GTAVI, or it falls back to `2532x1424`.
 * Sizes are rounded to even width/height; odd sizes (e.g. `2572x1447` at 67%) give green speckles in RT reflections.
 * Up to `res_pct=90` tested clean. 85%+ dips below 30 FPS; 100% boots but leaves almost no main pool headroom.
@@ -111,7 +111,8 @@ pro_highres=1
 
 ## 120 Hz, 40 FPS & VRR Note
 
-* **Locked 40 FPS (`fps=40`, `refresh_hz=120`) does not require VRR:** On a forced 120 Hz signal, GTAVI uses a hardware `120 / 3` divider (`25.0 ms` per frame — identical to official PS5 40 FPS Fidelity modes). As long as your chosen `res_pct` stays at or above 40 FPS, frame pacing is completely smooth even without VRR.
+* **Built-in 120 Hz (`refresh_hz=auto`, default):** No external `ps-patch-system` is required (remove any previous `ps-patch-system` 120 Hz patch for GTAVI to avoid conflicts). Make sure **120 Hz Output → Automatic** is enabled in PS5 Settings and load the payload **before** starting GTAVI. On 60 Hz displays, `refresh_hz=auto` (and `120`) automatically falls back to 60 Hz without applying 120 Hz dividers.
+* **Locked 40 FPS (`fps=40`, `refresh_hz=auto`) does not require VRR:** On a 120 Hz signal, GTAVI uses a hardware `120 / 3` divider (`25.0 ms` per frame — identical to official PS5 40 FPS Fidelity modes). As long as your chosen `res_pct` stays at or above 40 FPS, frame pacing is completely smooth even without VRR.
 * **PS5 VRR range is `48–120 Hz`** *(GTAVI does not have native LFC below 48 FPS)*: If you want VRR to smooth out fluctuations continuously, use **`fps=60`** with settings that keep gameplay above **48 FPS** (e.g. `res_pct=50` + optional `low_shadows`, `low_volumetric`, `lod_scale`, or `pro_rt_half=1` on PS5 Pro).
 
 ---
@@ -123,12 +124,12 @@ FPS varies heavily by location (indoors / beach vs dense city driving). Typical 
 | Console | Settings Summary | Typical FPS | Notes |
 | --- | --- | --- | --- |
 | **PS5 Fat / Slim** | `fps=30`, `res_pct=50`, `output_res=0` | **Locked 30** | Eliminates stock 30 FPS dips, cooler/quieter console. |
-| **PS5 Fat / Slim** | `fps=40`, `res_pct=50`–`55`, `refresh_hz=120` | **Locked 40** | Needs forced 120 Hz (`res_pct=50` + `low_shadows=2` / `low_volumetric=1` for steadier city driving). |
+| **PS5 Fat / Slim** | `fps=40`, `res_pct=50`–`55`, `refresh_hz=auto` | **Locked 40** | Built-in 120 Hz (`res_pct=50` + `low_shadows=2` / `low_volumetric=1` for steadier city driving). |
 | **PS5 Fat / Slim** | `fps=60`, `res_pct=50`, `output_res=0` | **~44–55+** | Default preset; add `low_shadows=2`/`3`, `low_volumetric=1`, `lod_scale=80` for higher lows. |
 | **PS5 Fat / Slim** | `fps=60`, `res_pct=80`, `output_res=1440`, `base_highres=1` | **~26** | GPU-bound on base PS5; stick to `res_pct=75` (`1920×1080`) or `res_pct=0` (`1706×960`). |
 | **PS5 Pro** | `fps=60`, `res_pct=55`, `output_res=0` | **~50–60** | Recommended Pro preset (PSSR 4K). |
 | **PS5 Pro** | `fps=60`, `res_pct=50`, `pro_rt_half=1` | **~55–60** | Smoothest 60 FPS on Pro (stays inside VRR window). |
-| **PS5 Pro** | `fps=40`, `res_pct=60`–`80`, `refresh_hz=120`, `pro_highres=1` | **Locked 40** | Sharpest playable high-res mode with full RT (`85%+` dips below 30 FPS). |
+| **PS5 Pro** | `fps=40`, `res_pct=60`–`80`, `refresh_hz=auto`, `pro_highres=1` | **Locked 40** | Sharpest playable high-res mode with full RT and built-in 120 Hz (`85%+` dips below 30 FPS). |
 
 ---
 
@@ -147,7 +148,7 @@ FPS varies heavily by location (indoors / beach vs dense city driving). Typical 
 
 ---
 
-## Experimental Performance & Visual Tweaks *(v1.18)*
+## Experimental Performance & Visual Tweaks *(v1.20)*
 
 All tweaks below can be combined with any preset above (load the payload **before** starting GTAVI; see **[SETUP.md](SETUP.md)** for full details):
 

@@ -46,6 +46,32 @@ int main(void) {
             assert((g_res_w & 3u) == 0 && (g_res_h & 3u) == 0);
         }
     }
-    puts("all resolution checks passed");
+    {
+        int32_t d = 0;
+        uint32_t hz = 999u;
+        assert(sizeof(FORCE120_CAVE) == 111u);
+        assert(NEW_ARRAY_END_RVA <= FORCE120_STATUS_RVA);
+        assert(FORCE120_CAVE[7] == 0x4c && FORCE120_CAVE[8] == 0x8d && FORCE120_CAVE[9] == 0x25);
+        memcpy(&d, &FORCE120_CAVE[10], 4);
+        assert((uint32_t)(FORCE120_CAVE_RVA + 14u + (uint32_t)d) == FORCE120_SYM_RVA);
+        memcpy(&d, &FORCE120_CAVE[0x48], 4);
+        assert((uint32_t)(FORCE120_CAVE_RVA + 0x50u + (uint32_t)d) == FORCE120_STATUS_RVA);
+        memcpy(&d, &FORCE120_CAVE[0x54], 4);
+        assert((uint32_t)(FORCE120_CAVE_RVA + 0x59u + (uint32_t)d) == FORCE120_STATUS_RVA);
+        memcpy(&d, &FORCE120_CAVE[0x5d], 4);
+        assert((uint32_t)(FORCE120_CAVE_RVA + 0x65u + (uint32_t)d) == FORCE120_STATUS_RVA);
+        assert(0x18 + (int8_t)FORCE120_CAVE[0x17] == 0x65);
+        assert(0x2f + (int8_t)FORCE120_CAVE[0x2e] == 0x52);
+        assert(0x46 + (int8_t)FORCE120_CAVE[0x45] == 0x52);
+        assert(0x52 + (int8_t)FORCE120_CAVE[0x51] == 0x65);
+        assert(0x5b + (int8_t)FORCE120_CAVE[0x5a] == 0x65);
+        assert(FORCE120_CAVE[110] == 0xc3);
+        assert(parse_refresh_hz("auto", &hz) == 0 && hz == REFRESH_HZ_AUTO);
+        assert(parse_refresh_hz(" AUTO # comment\n", &hz) == 0 && hz == REFRESH_HZ_AUTO);
+        assert(parse_refresh_hz("60", &hz) == 0 && hz == REFRESH_HZ_60);
+        assert(parse_refresh_hz("120", &hz) == 0 && hz == REFRESH_HZ_120);
+        assert(parse_refresh_hz("90", &hz) == -1);
+    }
+    puts("all resolution & 120Hz checks passed");
     return 0;
 }
