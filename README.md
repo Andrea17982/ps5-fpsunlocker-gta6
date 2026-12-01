@@ -35,11 +35,11 @@ On first run, the payload creates `/data/gtavi-unlockfps/fps.txt` with inline co
 Logs are saved to `/data/gtavi-unlockfps/gtavi-unlockfps.log`.
 
 ## Frame Generation (Experimental)
-Set `fg=1` in your config to double your target framerate natively on the PS5 GPU (**30 → 60 FPS** or **40 → 80 FPS**).
+Set `fg_probe=1` in your config to double your target framerate natively on the PS5 GPU (**30 → 60 FPS** or **40 → 80 FPS**).
 
 * **Zero input lag:** Unlike traditional Frame Generation (like Lossless Scaling) that holds back a real frame to blend between two frames, this predicts the next frame forward — so real frames reach the screen immediately with no extra delay.
 * **100% native on PS5:** Runs directly on the PS5 GPU using the game's own motion data (no PC, capture card, or external apps needed).
-* **Recommended presets:** `fps=40, res_pct=50, mb=0, fg=1` (80 FPS on 120 Hz TVs) or `fps=30, res_pct=60, mb=0, fg=1` (60 FPS, VRR-friendly).
+* **Recommended presets:** `fps=40, res_pct=50, mb=0, fg_probe=1` (80 FPS on 120 Hz TVs) or `fps=30, res_pct=60, mb=0, fg_probe=1` (60 FPS, VRR-friendly).
 * **Known limitations:** Experimental feature — minor ghosting or occasional distortion may still appear (especially on semi-transparent center-screen prompts like car interaction menus). Report bugs via **GitHub Issues** or **Discord** and attach your full log.
 
 ## Community & Bug Reports
