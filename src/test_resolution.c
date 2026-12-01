@@ -83,6 +83,10 @@ int main(void) {
         assert(parse_refresh_hz("60", &hz) == 0 && hz == REFRESH_HZ_60);
         assert(parse_refresh_hz("120", &hz) == 0 && hz == REFRESH_HZ_120);
         assert(parse_refresh_hz("90", &hz) == -1);
+        assert(sizeof(struct fg_rt_syms) == 944u);
+        assert(sizeof(struct fg_rt_ctx) == 512u);
+        assert(NEW_ARRAY_END_RVA <= FG_RT_CTX_RVA);
+        assert(FG_RT_CTX_RVA + sizeof(struct fg_rt_ctx) <= 0xdc87000u);
     }
     puts("all resolution & 120Hz checks passed");
     return 0;
