@@ -40,7 +40,8 @@ Set `fg=1` in your config to double your target framerate natively on the PS5 GP
 * **Zero input lag:** Unlike traditional Frame Generation (like Lossless Scaling) that holds back a real frame to blend between two frames, this predicts the next frame forward—so real frames reach the screen immediately with no extra delay.
 * **100% native on PS5:** Runs directly on the PS5 GPU using the game's own motion data (no PC, capture card, or external apps needed).
 * **Recommended presets:** `fps=30, res_pct=55, refresh_hz=auto, motion_blur=0, low_shadows=1, low_reflections=1, low_volumetric=1, fg=1` (PS5 Fat/Slim) or `fps=30, res_pct=60, refresh_hz=auto, motion_blur=0, fg=1` (PS5 Pro). See **[SETTINGS.md](SETTINGS.md)** for full presets.
-* **Known limitations:** Experimental feature—minor ghosting or occasional distortion may still appear in fast camera motion. Report bugs via **GitHub Issues** or **Discord** and attach your full log.
+* **Current status (v1.31):** Stable on 60 Hz, 120 Hz, and VRR displays (`4K` / `1440p` / `1080p`) with minimal ghosting and locked HUD zones. **What's still in progress:** dialing in full native-like smoothness during fast camera pans without reintroducing ghosting or texture artifacts—that's our main focus for upcoming updates.
+* **Known limitations:** Experimental feature—minor ghosting or occasional unevenness in fast camera motion can still appear. Report bugs via **GitHub Issues** or **Discord** and attach your full log.
 
 ## Community & Bug Reports
 
