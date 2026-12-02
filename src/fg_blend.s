@@ -93,8 +93,8 @@ fg_blend_main:
     v_cndmask_b32 v8, v8, v14, vcc
     v_cndmask_b32 v9, v9, v14, vcc
 
-    /* Lock static HUD/UI (diff_p < 0.025) + HUD zones (top bar, minimap, bottom-right, center reticle) */
-    s_mov_b32 s45, 0x3ccccccd           /* 0.025 */
+    /* Lock static HUD/UI & low-motion character pixels (diff_p < 0.04) + HUD zones */
+    s_mov_b32 s45, 0x3d23d70a           /* 0.04 */
     v_cmp_gt_f32 vcc, s45, v27
     v_cmp_gt_u32_e64 s[46:47], s53, v3  /* py < hud_top_y */
     s_or_b64 vcc, vcc, s[46:47]
@@ -163,18 +163,18 @@ fg_blend_main:
     v_and_b32 v24, s44, v8
     v_and_b32 v25, s44, v9
     v_add_f32 v24, v24, v25
-    s_mov_b32 s40, 0x3df5c28f           /* 0.12 (smooth car pans, still blocks disocclusion) */
+    s_mov_b32 s40, 0x3da3d70a           /* 0.08 (tight silhouette tear rejection, smooth car pans) */
     v_mul_f32 v24, s40, v24
-    s_mov_b32 s40, 0x40000000           /* 2.0 px floor */
+    s_mov_b32 s40, 0x3fc00000           /* 1.5 px floor */
     v_max_f32 v24, s40, v24
-    v_cmp_ge_f32_e64 s[46:47], v24, v28 /* max(2.0, 0.12*|d_p|) >= |d_q - d_p| */
-    v_cmp_le_f32 vcc, s45, v27          /* 0.025 <= diff_q */
+    v_cmp_ge_f32_e64 s[46:47], v24, v28 /* max(1.5, 0.08*|d_p|) >= |d_q - d_p| */
+    v_cmp_le_f32 vcc, s45, v27          /* 0.04 <= diff_q */
     s_and_b64 vcc, vcc, s[46:47]
 
-    /* Guard D (PR #45 photometric guard + luminance-adaptive night floor):
+    /* Guard D (photometric silhouette/disocclusion guard + luminance-adaptive night floor):
      *   luma_p = curr(p).r + curr(p).g + curr(p).b  (range 0.0..3.0)
-     *   floor  = min(0.12, 0.03 + 0.12 * luma_p)
-     *   Accept warp iff |curr(q) - curr(p)| <= floor + 1.00 * |curr(p) - prev(p)| */
+     *   floor  = min(0.08, 0.03 + 0.12 * luma_p)
+     *   Accept warp iff |curr(q) - curr(p)| <= floor + 0.75 * |curr(p) - prev(p)| */
     v_sub_f32 v24, v20, v16
     v_sub_f32 v25, v21, v17
     v_sub_f32 v26, v22, v18
@@ -190,11 +190,13 @@ fg_blend_main:
     v_mul_f32 v26, s40, v26
     s_mov_b32 s40, 0x3cf5c28f           /* 0.03 (night floor) */
     v_add_f32 v26, s40, v26
-    s_mov_b32 s40, 0x3df5c28f           /* 0.12 (daylight cap) */
+    s_mov_b32 s40, 0x3da3d70a           /* 0.08 (daylight cap: tight hair/body/shadow guard) */
     v_min_f32 v26, s40, v26
 
-    v_add_f32 v25, v26, v30             /* v25 = adaptive_floor + 1.00 * diff_p */
-    v_cmp_ge_f32_e64 s[46:47], v25, v24 /* adaptive_floor + diff_p >= |curr(q) - curr(p)| */
+    s_mov_b32 s40, 0x3f400000           /* 0.75 slope (continuous pan ~0.50*diff_p; rejects silhouette tears) */
+    v_mul_f32 v25, s40, v30
+    v_add_f32 v25, v26, v25             /* v25 = adaptive_floor + 0.75 * diff_p */
+    v_cmp_ge_f32_e64 s[46:47], v25, v24 /* adaptive_floor + 0.75*diff_p >= |curr(q) - curr(p)| */
     s_and_b64 vcc, vcc, s[46:47]
 
     /* Guard C: Reject q falling inside HUD zones (top bar, minimap, bottom-right, center reticle) */
