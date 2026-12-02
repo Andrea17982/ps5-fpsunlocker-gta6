@@ -23,6 +23,7 @@ low_bvh=0
 base_highres=0
 fg=0
 close_fix=1
+weather_fix=0
 daemon=0
 ```
 
