@@ -48,7 +48,7 @@
 #include <ps5/mdbg.h>
 #endif
 
-#define TOOL_VERSION "1.30"
+#define TOOL_VERSION "1.31"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -134,6 +134,10 @@ static const uint32_t POOL_RVAS[10] = {
 /* Close-game CE-108255-1 fix (close_fix=1, default ON):
  * Full bypass of the synchronous SAVEDATAA00 / SPACECHECK00.dat probe at 0x65742c0. */
 #define DEFAULT_CLOSE_FIX      1u
+/* Dynamic weather cycle fix (weather_fix=1):
+ * Bypasses broken 01.002.001 calendar forecast (0x53bb0f0) so CWeather uses the
+ * native Leonida regional dynamic weather cycle instead of staying stuck on sunny. */
+#define DEFAULT_WEATHER_FIX    0u
 
 /* Motion blur toggle (motion_blur=1 stock default, 0 = off): */
 #define DEFAULT_MOTION_BLUR    1u
@@ -194,6 +198,8 @@ static const uint32_t POOL_RVAS[10] = {
 /* Close-game CE-108255-1 fix: full bypass of SAVEDATAA00/SPACECHECK00.dat probe: */
 #define CLOSE_FIX_RVA       0x65742c0u /* lea rbx, [rbp - 0x1ac]            (7 bytes)  */
 #define CLOSE_FIX_LEN       7u
+#define WEATHER_FIX_RVA     0x53bb0f0u /* CWeatherForecast::GetForecastForDate (3B)    */
+#define WEATHER_FIX_LEN     3u
 
 /* PS5 Pro PSSR -> TAA2U switch (clears PSSR capability bit 0x10 in 0xb3d212c): */
 #define PRO_TAA2U_RVA       0x2afc2c9u /* call qword ptr [rax + 0x10]       (3 bytes)  */
@@ -314,16 +320,14 @@ static const uint8_t FORCE120_CAVE[111] = {
     0x41, 0x5c, 0x5b, 0xc3
 };
 
-/* Stage 2 FrameGen C runtime (src/fg_runtime.c -> FG_RUNTIME_BLOB):
- *   - Placed in .text tail cave at 0x8f69600 (headroom up to 0x8f6a000 = 2.5 KB)
- *   - Immutable struct fg_rt_syms in RELRO at 0xa3eda40 (80 bytes, untouched by crt0)
- *   - Writable struct fg_rt_ctx in .bss at 0xdc86900 (128 bytes, inside 0xdc86000..0xdc86fff) */
+/* FrameGen C runtime (src/fg_runtime.c -> FG_RUNTIME_BLOB):
+ *   - Placed in a dynamically discovered clean .text tail cave (0x8f69300..0x8f6c000, ~11.3 KB)
+ *   - Immutable struct fg_rt_syms in RELRO at 0xa3eda40 (1184 bytes, untouched by crt0)
+ *   - Writable struct fg_rt_ctx in .bss at 0xdc86900 (256 bytes, inside 0xdc86000..0xdc86fff) */
 #define VO_REG_BUFS2_GOT_RVA    0xa3eaa28u
 #define VO_SUBMIT_FLIP_GOT_RVA  0xa3eaa70u
 #define VO_SET_FLIP_RATE_GOT_RVA 0xa3eaab8u
-static const uint32_t AGC_GOT_RVAS[6] = {
-    0xa3eb480u, 0xa3eb488u, 0xa3eb500u, 0xa3eb508u, 0xa3eb510u, 0xa3eb518u
-};
+#define AGC_COMPUTE_GOT_RVA     0xa3eb488u /* libSceAgcDriver async compute submit GOT slot */
 #define TAA2U_EXEC_VTABLE_RVA   0x0a34c548u
 #define PSSR_EXEC_VTABLE_RVA    0x0a34c4a8u
 #define TAA2U_EXEC_RVA          0x062eae60u
@@ -456,6 +460,14 @@ static const uint8_t CLOSE_FIX_CTX[64] = {
     0x89,0x45,0xd0,0x80,0x3d,0xfa,0x7d,0xae,0x05,0x00,0x0f,0x84,0x89,0x02,0x00,0x00,
     0x48,0x8d,0x9d,0x54,0xfe,0xff,0xff,0x48,0x89,0xdf,0xe8,0x71,0x27,0x9f,0x02,0x8b,
     0x03,0x4c,0x8d,0xbd,0x5c,0xfe,0xff,0xff,0x49,0xbd,0x53,0x41,0x56,0x45,0x44,0x41
+};
+
+/* 64-byte context for CWeatherForecast::GetForecastForDate at 0x53bb0f0 (site at +32, len 3): */
+static const uint8_t WEATHER_FIX_CTX[64] = {
+    0x45,0x31,0xed,0xe9,0xbe,0xfd,0xff,0xff,0x45,0x31,0xff,0xe9,0x12,0xff,0xff,0xff,
+    0xe8,0x1b,0xd9,0xba,0x03,0x0f,0x0b,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,
+    0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x8b,0x05,0xc8,0xbf,0x3d,0x08,
+    0x48,0x89,0xd1,0x4c,0x8b,0x05,0xae,0xbf,0x3d,0x08,0x8b,0x15,0xbc,0xbf,0x3d,0x08
 };
 
 /* 64-byte context for PSSR capability flag call in 0x2afc290 (site at +32, len 3): */
@@ -620,6 +632,7 @@ static uint32_t g_pro_rt_half = DEFAULT_PRO_RT_HALF;
 static uint32_t g_daemon = DEFAULT_DAEMON;
 static uint32_t g_pro_highres = DEFAULT_PRO_HIGHRES;
 static uint32_t g_close_fix = DEFAULT_CLOSE_FIX;
+static uint32_t g_weather_fix = DEFAULT_WEATHER_FIX;
 static uint32_t g_motion_blur = DEFAULT_MOTION_BLUR;
 static uint32_t g_pro_taa2u = DEFAULT_PRO_TAA2U;
 static uint32_t g_low_shadows = DEFAULT_LOW_SHADOWS;
@@ -685,10 +698,59 @@ static void notify(const char *fmt, ...) {
 
 /* ------------------------------------------------------- single instance */
 
+#define PID_PATH "/data/gtavi-unlockfps.pid"
+
 static int g_lock = -1;
 
-static int lock_instance(void) {
+static void write_pid_file(void) {
+#ifndef HOST_TEST
+    FILE *f = fopen(PID_PATH, "w");
+    if (f) {
+        fprintf(f, "%ld\n", (long)getpid());
+        fclose(f);
+    }
+#endif
+}
+
+static void stop_old_instance(int sig) {
+#ifndef HOST_TEST
+    pid_t me = getpid();
+    FILE *f = fopen(PID_PATH, "r");
+    if (f) {
+        long p = 0;
+        if (fscanf(f, "%ld", &p) == 1 && p > 0 && (pid_t)p != me)
+            kill((pid_t)p, sig);
+        fclose(f);
+    }
+    {
+        int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+        size_t size = 0;
+        uint8_t *buf, *ptr;
+        if (!sysctl(mib, 4, NULL, &size, NULL, 0) && size > 0 && (buf = malloc(size))) {
+            if (!sysctl(mib, 4, buf, &size, NULL, 0)) {
+                for (ptr = buf; ptr < buf + size;) {
+                    struct kinfo_proc *ki = (struct kinfo_proc *)ptr;
+                    if (ki->ki_structsize <= 0)
+                        break;
+                    ptr += ki->ki_structsize;
+                    if (ki->ki_pid > 0 && ki->ki_pid != me &&
+                        (!strcmp(ki->ki_tdname, PROC_NAME) || !strcmp(ki->ki_comm, PROC_NAME)))
+                        kill(ki->ki_pid, sig);
+                }
+            }
+            free(buf);
+        }
+    }
+#else
+    (void)sig;
+#endif
+}
+
+static int lock_instance(int *replaced) {
     struct sockaddr_in sa;
+    int attempt;
+
+    *replaced = 0;
     g_lock = socket(AF_INET, SOCK_DGRAM, 0);
     if (g_lock < 0)
         return 0;
@@ -696,12 +758,27 @@ static int lock_instance(void) {
     sa.sin_family = AF_INET;
     sa.sin_port = htons(LOCK_PORT);
     sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(g_lock, (struct sockaddr *)&sa, sizeof(sa))) {
-        close(g_lock);
-        g_lock = -1;
-        return -1;
+    if (!bind(g_lock, (struct sockaddr *)&sa, sizeof(sa))) {
+        write_pid_file();
+        return 0;
     }
-    return 0;
+
+    /* Issue #50: replace an older running daemon so updated fps.txt takes effect */
+    stop_old_instance(SIGTERM);
+    for (attempt = 0; attempt < 26; attempt++) {
+        if (attempt == 20)
+            stop_old_instance(SIGKILL);
+        usleep(50000);
+        if (!bind(g_lock, (struct sockaddr *)&sa, sizeof(sa))) {
+            *replaced = 1;
+            write_pid_file();
+            return 0;
+        }
+    }
+
+    close(g_lock);
+    g_lock = -1;
+    return -1;
 }
 
 /* -------------------------------------------------------------- settings */
@@ -738,6 +815,7 @@ static void load_settings(void) {
     int saw_daemon = 0;
     int saw_pro_highres = 0;
     int saw_close_fix = 0;
+    int saw_weather_fix = 0;
     int saw_motion_blur = 0;
     int saw_pro_taa2u = 0;
     int saw_low_shadows = 0;
@@ -747,6 +825,7 @@ static void load_settings(void) {
     int saw_low_bvh = 0;
     int saw_base_highres = 0;
     int saw_fg_probe = 0;
+    int migrate_fg_probe = 0;
     FILE *f;
 
     g_pro_highres = DEFAULT_PRO_HIGHRES;
@@ -757,6 +836,7 @@ static void load_settings(void) {
     g_pro_rt_half = DEFAULT_PRO_RT_HALF;
     g_daemon = DEFAULT_DAEMON;
     g_close_fix = DEFAULT_CLOSE_FIX;
+    g_weather_fix = DEFAULT_WEATHER_FIX;
     g_motion_blur = DEFAULT_MOTION_BLUR;
     g_pro_taa2u = DEFAULT_PRO_TAA2U;
     g_low_shadows = DEFAULT_LOW_SHADOWS;
@@ -771,55 +851,29 @@ static void load_settings(void) {
     if (!f) {
         f = fopen(CONF_PATH, "w");
         if (f) {
-            fprintf(f, "# GTAVI Unlock FPS v%s settings (/data/gtavi-unlockfps/fps.txt)\n"
-                       "#\n"
-                       "# --- Framerate & Display ---\n"
-                       "# fps: target FPS cap (30..120). 60 Hz TV: 30=locked 30, 60=up to 60. 120 Hz: also 40.\n"
-                       "fps=%u\n"
-                       "# res_pct: internal render resolution %% (0=stock, 50=1080p default, 25..100)\n"
+            fprintf(f, "fps=%u\n"
                        "res_pct=%u\n"
-                       "# refresh_hz: auto=enable 120 Hz if display supports it (default), 60=60 Hz, 120=120 Hz (safe 60 Hz fallback)\n"
                        "refresh_hz=%s\n"
-                       "# output_res: output resolution (0=4K default, 1440=1440p, 1080=1080p, experimental)\n"
                        "output_res=%u\n"
-                       "# motion_blur: 1=game default, 0=disable motion blur (sharper image at lower res_pct)\n"
                        "motion_blur=%u\n"
-                       "#\n"
-                       "# --- PS5 Pro Options ---\n"
-                       "# pro_highres: 1=expand PS5 Pro memory for res_pct above 66%% (up to 90%%/4K, needs 4K output)\n"
                        "pro_highres=%u\n"
-                       "# pro_rt_half: 1=lower PS5 Pro RT/GI quality to base PS5 tier for higher FPS (experimental)\n"
                        "pro_rt_half=%u\n"
-                       "# pro_taa2u: 1=use TAA2U instead of PSSR on PS5 Pro (extra GPU headroom / less shimmer)\n"
                        "pro_taa2u=%u\n"
-                       "#\n"
-                       "# --- Performance & Graphics Tweaks (Experimental, 0=stock) ---\n"
-                       "# low_shadows: 0=stock, 1=1280 shadow map, 2=+fast soft shadows, 3=+disable RT shadows\n"
                        "low_shadows=%u\n"
-                       "# low_reflections: 1=lower reflection map resolution (256 -> 128)\n"
                        "low_reflections=%u\n"
-                       "# low_volumetric: 1=lower volumetric clouds/fog quality for extra GPU FPS\n"
                        "low_volumetric=%u\n"
-                       "# lod_scale: draw distance %% (0=stock, 50..100 = 50%%..100%%, reduces CPU+GPU load)\n"
                        "lod_scale=%u\n"
-                       "# low_bvh: 1=lighter ray-tracing BVH geometry tree (reduces CPU+GPU RT load)\n"
                        "low_bvh=%u\n"
-                       "# base_highres: 1=expand base PS5 memory for res_pct above 67%% (e.g. 1440p + 75..100%%)\n"
                        "base_highres=%u\n"
-                       "#\n"
-                       "# --- Stability & Behavior ---\n"
-                       "# close_fix: 1=prevent CE-108255-1 error when closing the game (default), 0=stock\n"
                        "close_fix=%u\n"
-                       "# daemon: 0=patch once and exit (default), 1=stay in background across game restarts\n"
+                       "weather_fix=%u\n"
                        "daemon=%u\n"
-                       "# fg_probe: 1=diagnostic TAA2U/PSSR hook (logs AGC texture descriptors & camera matrices)\n"
-                       "fg_probe=%u\n",
-                       TOOL_VERSION,
+                       "fg=%u\n",
                        DEFAULT_FPS, DEFAULT_RES_PCT, refresh_hz_str(DEFAULT_REFRESH_HZ), DEFAULT_OUTPUT_RES,
                        DEFAULT_MOTION_BLUR, DEFAULT_PRO_HIGHRES, DEFAULT_PRO_RT_HALF,
                        DEFAULT_PRO_TAA2U, DEFAULT_LOW_SHADOWS, DEFAULT_LOW_REFLECTIONS,
                        DEFAULT_LOW_VOLUMETRIC, DEFAULT_LOD_SCALE, DEFAULT_LOW_BVH,
-                       DEFAULT_BASE_HIGHRES, DEFAULT_CLOSE_FIX, DEFAULT_DAEMON, DEFAULT_FG_PROBE);
+                       DEFAULT_BASE_HIGHRES, DEFAULT_CLOSE_FIX, DEFAULT_WEATHER_FIX, DEFAULT_DAEMON, DEFAULT_FG_PROBE);
             fclose(f);
             logmsg("INFO", "wrote default settings to %s", CONF_PATH);
         }
@@ -880,6 +934,13 @@ static void load_settings(void) {
                 g_close_fix = (uint32_t)v;
             } else {
                 logmsg("WARN", "ignoring close_fix=%d (must be 0 or 1)", v);
+            }
+        } else if (!strncmp(line, "weather_fix", 11)) {
+            saw_weather_fix = 1;
+            if (v == 0 || v == 1) {
+                g_weather_fix = (uint32_t)v;
+            } else {
+                logmsg("WARN", "ignoring weather_fix=%d (must be 0 or 1)", v);
             }
         } else if (!strncmp(line, "motion_blur", 11)) {
             saw_motion_blur = 1;
@@ -945,103 +1006,129 @@ static void load_settings(void) {
             } else {
                 logmsg("WARN", "ignoring daemon=%d (must be 0 or 1)", v);
             }
-        } else if (!strncmp(line, "fg_probe", 8)) {
+        } else if ((!strncmp(line, "fg", 2) && (line[2] == '=' || line[2] == ' ' || line[2] == '\t')) ||
+                   (!strncmp(line, "fg_probe", 8) && (line[8] == '=' || line[8] == ' ' || line[8] == '\t'))) {
+            if (!strncmp(line, "fg_probe", 8))
+                migrate_fg_probe = 1;
             saw_fg_probe = 1;
             if (v == 0 || v == 1) {
                 g_fg_probe = (uint32_t)v;
             } else {
-                logmsg("WARN", "ignoring fg_probe=%d (must be 0 or 1)", v);
+                logmsg("WARN", "ignoring fg=%d (must be 0 or 1)", v);
             }
         }
         /* Legacy rt_reflections= lines from older versions are silently ignored. */
     }
     fclose(f);
 
+    if (migrate_fg_probe) {
+        FILE *in = fopen(CONF_PATH, "r");
+        if (in) {
+            char buf[8192];
+            size_t pos = 0;
+            char ln[256];
+            while (fgets(ln, sizeof(ln), in)) {
+                char *q = ln;
+                while (*q == ' ' || *q == '\t') q++;
+                if (!strncmp(q, "fg_probe", 8) && (q[8] == '=' || q[8] == ' ' || q[8] == '\t')) {
+                    int n = snprintf(buf + pos, sizeof(buf) - pos, "fg=%u\n", g_fg_probe);
+                    if (n > 0 && pos + (size_t)n < sizeof(buf)) pos += (size_t)n;
+                } else if (!strncmp(q, "# fg_probe:", 11)) {
+                    int n = snprintf(buf + pos, sizeof(buf) - pos,
+                                     "# fg: 1=enable native PS5 GPU Frame Generation (30->60 or 40->80 FPS), 0=off (default)\n");
+                    if (n > 0 && pos + (size_t)n < sizeof(buf)) pos += (size_t)n;
+                } else {
+                    size_t l = strlen(ln);
+                    if (pos + l < sizeof(buf)) {
+                        memcpy(buf + pos, ln, l);
+                        pos += l;
+                    }
+                }
+            }
+            fclose(in);
+            buf[pos] = '\0';
+            FILE *out = fopen(CONF_PATH, "w");
+            if (out) {
+                fwrite(buf, 1, pos, out);
+                fclose(out);
+                logmsg("INFO", "migrated legacy fg_probe=%u -> fg=%u in %s", g_fg_probe, g_fg_probe, CONF_PATH);
+            }
+        }
+    }
+
     if (!saw_res_pct || !saw_refresh_hz || !saw_output_res || !saw_pro_rt_half || !saw_daemon ||
-        !saw_pro_highres || !saw_close_fix || !saw_motion_blur || !saw_pro_taa2u ||
+        !saw_pro_highres || !saw_close_fix || !saw_weather_fix || !saw_motion_blur || !saw_pro_taa2u ||
         !saw_low_shadows || !saw_low_reflections || !saw_low_volumetric || !saw_lod_scale ||
         !saw_low_bvh || !saw_base_highres || !saw_fg_probe) {
         f = fopen(CONF_PATH, "a");
         if (f) {
             if (!saw_pro_highres) {
-                fprintf(f, "# pro_highres: 1=expand PS5 Pro memory for res_pct above 66%% (up to 90%%/4K, needs 4K output)\n"
-                           "pro_highres=%u\n", DEFAULT_PRO_HIGHRES);
+                fprintf(f, "pro_highres=%u\n", DEFAULT_PRO_HIGHRES);
                 logmsg("INFO", "appended default pro_highres=%u to %s", DEFAULT_PRO_HIGHRES, CONF_PATH);
             }
             if (!saw_res_pct) {
-                fprintf(f, "# res_pct: internal render resolution %% (0=stock, 50=1080p default, 25..100)\n"
-                           "res_pct=%u\n", DEFAULT_RES_PCT);
+                fprintf(f, "res_pct=%u\n", DEFAULT_RES_PCT);
                 logmsg("INFO", "appended default res_pct=%u to %s", DEFAULT_RES_PCT, CONF_PATH);
             }
             if (!saw_refresh_hz) {
-                fprintf(f, "# refresh_hz: auto=enable 120 Hz if display supports it (default), 60=60 Hz, 120=120 Hz (safe 60 Hz fallback)\n"
-                           "refresh_hz=%s\n", refresh_hz_str(DEFAULT_REFRESH_HZ));
+                fprintf(f, "refresh_hz=%s\n", refresh_hz_str(DEFAULT_REFRESH_HZ));
                 logmsg("INFO", "appended default refresh_hz=%s to %s", refresh_hz_str(DEFAULT_REFRESH_HZ), CONF_PATH);
             }
             if (!saw_output_res) {
-                fprintf(f, "# output_res: output resolution (0=4K default, 1440=1440p, 1080=1080p, experimental)\n"
-                           "output_res=%u\n", DEFAULT_OUTPUT_RES);
+                fprintf(f, "output_res=%u\n", DEFAULT_OUTPUT_RES);
                 logmsg("INFO", "appended default output_res=%u to %s", DEFAULT_OUTPUT_RES, CONF_PATH);
             }
             if (!saw_pro_rt_half) {
-                fprintf(f, "# pro_rt_half: 1=lower PS5 Pro RT/GI quality to base PS5 tier for higher FPS (experimental)\n"
-                           "pro_rt_half=%u\n", DEFAULT_PRO_RT_HALF);
+                fprintf(f, "pro_rt_half=%u\n", DEFAULT_PRO_RT_HALF);
                 logmsg("INFO", "appended default pro_rt_half=%u to %s", DEFAULT_PRO_RT_HALF, CONF_PATH);
             }
             if (!saw_daemon) {
-                fprintf(f, "# daemon: 0=patch once and exit (default), 1=stay in background across game restarts\n"
-                           "daemon=%u\n", DEFAULT_DAEMON);
+                fprintf(f, "daemon=%u\n", DEFAULT_DAEMON);
                 logmsg("INFO", "appended default daemon=%u to %s", DEFAULT_DAEMON, CONF_PATH);
             }
             if (!saw_close_fix) {
-                fprintf(f, "# close_fix: 1=prevent CE-108255-1 error when closing the game (default), 0=stock\n"
-                           "close_fix=%u\n", DEFAULT_CLOSE_FIX);
+                fprintf(f, "close_fix=%u\n", DEFAULT_CLOSE_FIX);
                 logmsg("INFO", "appended default close_fix=%u to %s", DEFAULT_CLOSE_FIX, CONF_PATH);
             }
+            if (!saw_weather_fix) {
+                fprintf(f, "weather_fix=%u\n", DEFAULT_WEATHER_FIX);
+                logmsg("INFO", "appended default weather_fix=%u to %s", DEFAULT_WEATHER_FIX, CONF_PATH);
+            }
             if (!saw_motion_blur) {
-                fprintf(f, "# motion_blur: 1=game default, 0=disable motion blur (sharper image at lower res_pct)\n"
-                           "motion_blur=%u\n", DEFAULT_MOTION_BLUR);
+                fprintf(f, "motion_blur=%u\n", DEFAULT_MOTION_BLUR);
                 logmsg("INFO", "appended default motion_blur=%u to %s", DEFAULT_MOTION_BLUR, CONF_PATH);
             }
             if (!saw_pro_taa2u) {
-                fprintf(f, "# pro_taa2u: 1=use TAA2U instead of PSSR on PS5 Pro (extra GPU headroom / less shimmer)\n"
-                           "pro_taa2u=%u\n", DEFAULT_PRO_TAA2U);
+                fprintf(f, "pro_taa2u=%u\n", DEFAULT_PRO_TAA2U);
                 logmsg("INFO", "appended default pro_taa2u=%u to %s", DEFAULT_PRO_TAA2U, CONF_PATH);
             }
             if (!saw_low_shadows) {
-                fprintf(f, "# low_shadows: 0=stock, 1=1280 shadow map, 2=+fast soft shadows, 3=+disable RT shadows\n"
-                           "low_shadows=%u\n", DEFAULT_LOW_SHADOWS);
+                fprintf(f, "low_shadows=%u\n", DEFAULT_LOW_SHADOWS);
                 logmsg("INFO", "appended default low_shadows=%u to %s", DEFAULT_LOW_SHADOWS, CONF_PATH);
             }
             if (!saw_low_reflections) {
-                fprintf(f, "# low_reflections: 1=lower reflection map resolution (256 -> 128, experimental)\n"
-                           "low_reflections=%u\n", DEFAULT_LOW_REFLECTIONS);
+                fprintf(f, "low_reflections=%u\n", DEFAULT_LOW_REFLECTIONS);
                 logmsg("INFO", "appended default low_reflections=%u to %s", DEFAULT_LOW_REFLECTIONS, CONF_PATH);
             }
             if (!saw_low_volumetric) {
-                fprintf(f, "# low_volumetric: 1=lower volumetric clouds/fog quality for extra GPU FPS (experimental)\n"
-                           "low_volumetric=%u\n", DEFAULT_LOW_VOLUMETRIC);
+                fprintf(f, "low_volumetric=%u\n", DEFAULT_LOW_VOLUMETRIC);
                 logmsg("INFO", "appended default low_volumetric=%u to %s", DEFAULT_LOW_VOLUMETRIC, CONF_PATH);
             }
             if (!saw_lod_scale) {
-                fprintf(f, "# lod_scale: draw distance %% (0=stock, 50..100 = 50%%..100%%, reduces CPU+GPU load, experimental)\n"
-                           "lod_scale=%u\n", DEFAULT_LOD_SCALE);
+                fprintf(f, "lod_scale=%u\n", DEFAULT_LOD_SCALE);
                 logmsg("INFO", "appended default lod_scale=%u to %s", DEFAULT_LOD_SCALE, CONF_PATH);
             }
             if (!saw_low_bvh) {
-                fprintf(f, "# low_bvh: 1=lighter ray-tracing BVH geometry tree (reduces CPU+GPU RT load, experimental)\n"
-                           "low_bvh=%u\n", DEFAULT_LOW_BVH);
+                fprintf(f, "low_bvh=%u\n", DEFAULT_LOW_BVH);
                 logmsg("INFO", "appended default low_bvh=%u to %s", DEFAULT_LOW_BVH, CONF_PATH);
             }
             if (!saw_base_highres) {
-                fprintf(f, "# base_highres: 1=expand base PS5 memory for res_pct above 67%% (e.g. 1440p + 75..100%%, experimental)\n"
-                           "base_highres=%u\n", DEFAULT_BASE_HIGHRES);
+                fprintf(f, "base_highres=%u\n", DEFAULT_BASE_HIGHRES);
                 logmsg("INFO", "appended default base_highres=%u to %s", DEFAULT_BASE_HIGHRES, CONF_PATH);
             }
             if (!saw_fg_probe) {
-                fprintf(f, "# fg_probe: 1=diagnostic TAA2U/PSSR hook (logs AGC texture descriptors & camera matrices)\n"
-                           "fg_probe=%u\n", DEFAULT_FG_PROBE);
-                logmsg("INFO", "appended default fg_probe=%u to %s", DEFAULT_FG_PROBE, CONF_PATH);
+                fprintf(f, "fg=%u\n", DEFAULT_FG_PROBE);
+                logmsg("INFO", "appended default fg=%u to %s", DEFAULT_FG_PROBE, CONF_PATH);
             }
             fclose(f);
         }
@@ -1528,6 +1615,59 @@ static uint32_t wait_force120hz_result(uint32_t pid, uint64_t base) {
     return 0;
 }
 
+static uint32_t g_fg_cave_rva = 0u;
+
+static int patch_fg_blob_cave_rva(uint8_t *blob, size_t len, uint32_t cave_rva) {
+    uint8_t pat[4], rep[4];
+    size_t i;
+    int patched = 0;
+
+    put32le(pat, FG_RT_CAVE_MAGIC);
+    put32le(rep, cave_rva);
+    for (i = 0; i + 4u <= len; i++) {
+        if (!memcmp(blob + i, pat, 4u)) {
+            memcpy(blob + i, rep, 4u);
+            patched++;
+            i += 3u;
+        }
+    }
+    return patched;
+}
+
+static int find_clean_fg_cave(uint32_t pid, uint64_t base, size_t blob_sz, uint32_t *out_rva) {
+    uint8_t tail[FG_RT_CAVE_END_RVA - FG_RT_CAVE_MIN_RVA];
+    size_t tail_sz = sizeof(tail);
+    size_t off;
+
+    if (blob_sz > tail_sz)
+        return 0;
+    if (proc_read(pid, base + FG_RT_CAVE_MIN_RVA, tail, (uint32_t)tail_sz))
+        return 0;
+
+    /* Scan from top of the 16 KB .text tail downwards in 64-byte steps so we stay clear
+     * of low-end caves (0x8f69300..0x8f69800) used by force120hz and XML patchers. */
+    off = (tail_sz - blob_sz) & ~(size_t)0x3fu;
+    for (;;) {
+        size_t j;
+        int clean = 1;
+        for (j = 0; j < blob_sz; j++) {
+            uint8_t b = tail[off + j];
+            if (b != 0x00 && b != 0x90 && b != 0xcc) {
+                clean = 0;
+                break;
+            }
+        }
+        if (clean) {
+            *out_rva = FG_RT_CAVE_MIN_RVA + (uint32_t)off;
+            return 1;
+        }
+        if (off < 0x40u)
+            break;
+        off -= 0x40u;
+    }
+    return 0;
+}
+
 static int install_fg_runtime(uint32_t pid, uint64_t base, int *frozen, int *already) {
     struct fg_rt_syms syms;
     struct fg_rt_ctx zero_ctx;
@@ -1535,19 +1675,27 @@ static int install_fg_runtime(uint32_t pid, uint64_t base, int *frozen, int *alr
     uint8_t blob[sizeof(FG_RUNTIME_BLOB)];
     uint8_t cur_blob[sizeof(FG_RUNTIME_BLOB)];
     uint32_t vo_h = 0, kern_h = 0;
-    uint64_t cave_va = base + FG_RT_CAVE_RVA;
-    uint64_t hook_reg = cave_va + FG_ENTRY_REG_BUFS2;
-    uint64_t hook_flip = cave_va + FG_ENTRY_SUBMIT_FLIP;
+    uint32_t cave_rva = 0u;
+    uint64_t cave_va = 0, hook_reg = 0, hook_flip = 0;
     uint64_t cur_reg = 0, cur_flip = 0, rb = 0;
     unsigned tries;
-    int unfreezed = 0, sym_st, blob_st;
+    int unfreezed = 0, sym_st;
+    uint32_t out_w = (g_output_res == 1440u) ? 2560u : ((g_output_res == 1080u) ? 1920u : 3840u);
+    uint32_t out_h = (g_output_res == 1440u) ? 1440u : ((g_output_res == 1080u) ? 1080u : 2160u);
 
+    g_fg_cave_rva = 0u;
     memset(&syms, 0, sizeof(syms));
     syms.magic = FG_CTX_MAGIC;
-    syms.flags = 15u; /* bit0: buf2, bit1: dma, bit2: 80Hz pace, bit3: RDNA2 CS blend */
+    syms.flags = 15u; /* bit0: buf2, bit1: dma, bit2: pace, bit3: RDNA2 CS blend */
     syms.base = base;
     syms.fn_taa2u_exec = base + TAA2U_EXEC_RVA;
     syms.fn_pssr_exec = base + PSSR_EXEC_RVA;
+    syms.out_w = out_w;
+    syms.out_h = out_h;
+    syms.inv_out_w_bits = float_bits(1.0f / (float)out_w);
+    syms.inv_out_h_bits = float_bits(1.0f / (float)out_h);
+    syms.half_out_w_bits = float_bits(0.5f * (float)out_w);
+    syms.half_out_h_bits = float_bits(0.5f * (float)out_h);
 
     for (tries = 0; tries < FORCE120_SYM_TRIES; tries++) {
         vo_h = 0;
@@ -1578,37 +1726,39 @@ static int install_fg_runtime(uint32_t pid, uint64_t base, int *frozen, int *alr
     if (unfreezed && kill((pid_t)pid, SIGSTOP) == 0)
         *frozen = 1;
 
+    proc_read(pid, base + VO_SUBMIT_FLIP_GOT_RVA, (uint8_t *)&cur_flip, 8);
+    if (cur_reg >= base + FG_RT_CAVE_MIN_RVA && cur_reg < base + FG_RT_CAVE_END_RVA &&
+        cur_flip == cur_reg + FG_ENTRY_SUBMIT_FLIP) {
+        g_fg_cave_rva = (uint32_t)(cur_reg - base);
+        logmsg("OK", "fg_rt: already hooked at 0x%llx (cave 0x%x)",
+               (unsigned long long)cur_reg, g_fg_cave_rva);
+        *already = 1;
+        return 1;
+    }
+
     if (kernel_dynlib_handle((pid_t)pid, "libkernel.sprx", &kern_h) == 0 && kern_h != 0) {
         syms.fn_alloc_dmem = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, kern_h, "sceKernelAllocateDirectMemory");
         syms.fn_map_dmem = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, kern_h, "sceKernelMapDirectMemory");
         syms.fn_dmem_size = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, kern_h, "sceKernelGetDirectMemorySize");
         syms.fn_proc_time_us = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, kern_h, "sceKernelGetProcessTime");
+        syms.fn_pth_create = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, kern_h, "scePthreadCreate");
+        syms.fn_usleep = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, kern_h, "sceKernelUsleep");
+        memcpy(syms.thr_name, "fg_pace", 8);
     }
-    {
-        unsigned k;
-        for (k = 0; k < 6; k++)
-            proc_read(pid, base + AGC_GOT_RVAS[k], (uint8_t *)&syms.fn_agc[k], 8);
-    }
+    proc_read(pid, base + AGC_COMPUTE_GOT_RVA, (uint8_t *)&syms.fn_agc_compute, 8);
     {
 #include "fg_shader_blob.h"
         if (sizeof(FG_SHADER_BLOB) <= sizeof(syms.shader_code)) {
             syms.shader_size = (uint32_t)sizeof(FG_SHADER_BLOB);
             memcpy(syms.shader_code, FG_SHADER_BLOB, sizeof(FG_SHADER_BLOB));
-            logmsg("OK", "fg_rt: loaded PS5 Oberon gfx1013 MCFG shader (%u B)",
-                   (unsigned)syms.shader_size);
+            logmsg("OK", "fg_rt: loaded PS5 Oberon gfx1013 MCFG shader (%u B, %ux%u)",
+                   (unsigned)syms.shader_size, out_w, out_h);
         }
     }
-    if (kern_h) {
-        syms.fn_pth_create = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, kern_h, "scePthreadCreate");
-        syms.fn_usleep = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, kern_h, "sceKernelUsleep");
-        memcpy(syms.thr_name, "fg_pace", 8);
-        logmsg("INFO", "fg_rt: pth_create=0x%llx usleep=0x%llx",
-               (unsigned long long)syms.fn_pth_create, (unsigned long long)syms.fn_usleep);
-    }
-    logmsg("INFO", "fg_rt: syms alloc=0x%llx map=0x%llx dsz=0x%llx time=0x%llx blob=%u B",
+    logmsg("INFO", "fg_rt: syms alloc=0x%llx map=0x%llx dsz=0x%llx time=0x%llx agc=0x%llx blob=%u B",
            (unsigned long long)syms.fn_alloc_dmem, (unsigned long long)syms.fn_map_dmem,
            (unsigned long long)syms.fn_dmem_size, (unsigned long long)syms.fn_proc_time_us,
-           (unsigned)sizeof(FG_RUNTIME_BLOB));
+           (unsigned long long)syms.fn_agc_compute, (unsigned)sizeof(FG_RUNTIME_BLOB));
 
     if (proc_read(pid, base + FG_RT_SYMS_RVA, cur_syms, (uint32_t)sizeof(cur_syms))) {
         logmsg("WARN", "fg_rt: could not read RELRO padding at 0x%x", FG_RT_SYMS_RVA);
@@ -1620,24 +1770,22 @@ static int install_fg_runtime(uint32_t pid, uint64_t base, int *frozen, int *alr
         return 0;
     }
 
+    if (!find_clean_fg_cave(pid, base, sizeof(blob), &cave_rva)) {
+        logmsg("WARN", "fg_rt: no clean .text cave found in 0x%x..0x%x for %u B blob",
+               FG_RT_CAVE_MIN_RVA, FG_RT_CAVE_END_RVA, (unsigned)sizeof(blob));
+        return 0;
+    }
+
     memcpy(blob, FG_RUNTIME_BLOB, sizeof(blob));
-
-    if (proc_read(pid, cave_va, cur_blob, (uint32_t)sizeof(cur_blob))) {
-        logmsg("WARN", "fg_rt: could not read .text cave at 0x%x", FG_RT_CAVE_RVA);
-        return 0;
-    }
-    blob_st = region_clean_or_matches(cur_blob, blob, sizeof(blob));
-    if (blob_st < 0) {
-        logmsg("WARN", "fg_rt: .text cave 0x%x is not clean", FG_RT_CAVE_RVA);
+    if (patch_fg_blob_cave_rva(blob, sizeof(blob), cave_rva) <= 0) {
+        logmsg("WARN", "fg_rt: failed to relocate blob for cave 0x%x", cave_rva);
         return 0;
     }
 
-    proc_read(pid, base + VO_SUBMIT_FLIP_GOT_RVA, (uint8_t *)&cur_flip, 8);
-    if (cur_reg == hook_reg && cur_flip == hook_flip) {
-        logmsg("OK", "fg_rt: already hooked at 0x%llx", (unsigned long long)cave_va);
-        *already = 1;
-        return 1;
-    }
+    cave_va = base + cave_rva;
+    hook_reg = cave_va + FG_ENTRY_REG_BUFS2;
+    hook_flip = cave_va + FG_ENTRY_SUBMIT_FLIP;
+    logmsg("OK", "fg_rt: selected clean .text cave 0x%x (%u B)", cave_rva, (unsigned)sizeof(blob));
 
     if (sym_st == 0) {
         if (proc_write(pid, base + FG_RT_SYMS_RVA, (const uint8_t *)&syms, (uint32_t)sizeof(syms)) ||
@@ -1648,15 +1796,14 @@ static int install_fg_runtime(uint32_t pid, uint64_t base, int *frozen, int *alr
         }
     }
     memset(&zero_ctx, 0, sizeof(zero_ctx));
+    zero_ctx.cave_rva = cave_rva;
     proc_write(pid, base + FG_RT_CTX_RVA, (const uint8_t *)&zero_ctx, (uint32_t)sizeof(zero_ctx));
 
-    if (blob_st == 0) {
-        if (proc_write(pid, cave_va, blob, (uint32_t)sizeof(blob)) ||
-            proc_read(pid, cave_va, cur_blob, (uint32_t)sizeof(cur_blob)) ||
-            memcmp(cur_blob, blob, sizeof(blob))) {
-            logmsg("WARN", "fg_rt: blob write failed at 0x%x", FG_RT_CAVE_RVA);
-            return 0;
-        }
+    if (proc_write(pid, cave_va, blob, (uint32_t)sizeof(blob)) ||
+        proc_read(pid, cave_va, cur_blob, (uint32_t)sizeof(cur_blob)) ||
+        memcmp(cur_blob, blob, sizeof(blob))) {
+        logmsg("WARN", "fg_rt: blob write failed at 0x%x", cave_rva);
+        return 0;
     }
 
     if (cur_reg == syms.fn_reg_bufs2) {
@@ -1693,27 +1840,19 @@ static int install_fg_runtime(uint32_t pid, uint64_t base, int *frozen, int *alr
             logmsg("OK", "fg_rt: hooked SetFlipRate -> 0x%llx", (unsigned long long)hook_sfr);
     }
 
-    {
-        unsigned k, hooked = 0;
-        for (k = 0; k < 6; k++) {
-            uint64_t hook_a = cave_va + FG_ENTRY_AGC_0 + (uint64_t)(k * 8u);
-            if (syms.fn_agc[k] &&
-                !proc_write(pid, base + AGC_GOT_RVAS[k], (const uint8_t *)&hook_a, 8) &&
-                !proc_read(pid, base + AGC_GOT_RVAS[k], (uint8_t *)&rb, 8) && rb == hook_a)
-                hooked++;
-        }
-        logmsg("OK", "fg_rt: hooked %u/6 libSceAgcDriver GOT slots", hooked);
-    }
-
+    g_fg_cave_rva = cave_rva;
     return 1;
 }
 
 static void hook_fg_rt_upscalers(uint32_t pid, uint64_t base) {
-    uint64_t cave_va = base + FG_RT_CAVE_RVA;
+    uint64_t cave_va = base + g_fg_cave_rva;
     uint64_t hook_taa = cave_va + FG_ENTRY_TAA2U_EXEC;
     uint64_t hook_pssr = cave_va + FG_ENTRY_PSSR_EXEC;
     uint64_t cur_taa = 0, cur_pssr = 0, rb = 0;
     unsigned t;
+
+    if (!g_fg_cave_rva)
+        return;
 
     for (t = 0; t < FG_RT_REL_TRIES; t++) {
         if (kill((pid_t)pid, 0) != 0)
@@ -1756,189 +1895,51 @@ static void wait_and_dump_fg_runtime(uint32_t pid, uint64_t base) {
     if (exited)
         logmsg("WARN", "fg_rt: game exited during wait (last snapshot below)");
 
-    logmsg("OK", "fg_rt: flips=%u execs=%u mode=%u (%s) dt=%u us avg=%u us buf_mask=0x%x flip_mode=%u",
-           ctx.flip_count, ctx.exec_count, ctx.exec_mode,
+    logmsg("OK", "fg_rt: cave=0x%x flips=%u execs=%u mode=%u (%s) dt=%u us avg=%u us buf_mask=0x%x",
+           g_fg_cave_rva, ctx.flip_count, ctx.exec_count, ctx.exec_mode,
            ctx.exec_mode == 6u ? "TAA2U" : (ctx.exec_mode == 5u ? "PSSR" : "?"),
-           ctx.last_dt_us, ctx.avg_dt_us, ctx.buf_idx_mask, ctx.last_flip_mode);
+           ctx.last_dt_us, ctx.avg_dt_us, ctx.buf_idx_mask);
     logmsg("INFO", "fg_rt: vo_handle=%d swap[0]=0x%llx swap[1]=0x%llx reg_state=0x%x",
            ctx.vo_handle, (unsigned long long)ctx.swap_bufs[0],
            (unsigned long long)ctx.swap_bufs[1], ctx.reg_state);
     logmsg("OK", "fg_rt: buf[2] alloc_rc=0x%x map_rc=0x%x reg_rc=0x%x va=0x%llx phys=0x%llx",
            (unsigned)ctx.fg_alloc_rc, (unsigned)ctx.fg_map_rc, (unsigned)ctx.fg_buf_rc,
            (unsigned long long)ctx.fg_buf_va, (unsigned long long)ctx.fg_buf_phys);
-    logmsg("INFO", "fg_rt: gpu_ctx=0x%llx flip_st_rc=0x%x count=%llu proc_t=%llu flipArg=%lld curBuf=%d qNum=%d",
-           (unsigned long long)ctx.gpu_ctx_va, (unsigned)ctx.flip_st_rc,
+    logmsg("INFO", "fg_rt: flip_st_rc=0x%x count=%llu proc_t=%llu flipArg=%lld curBuf=%d qNum=%d",
+           (unsigned)ctx.flip_st_rc,
            (unsigned long long)ctx.flip_st_raw[0],
            (unsigned long long)ctx.flip_st_raw[1],
            (long long)ctx.flip_st_raw[3],
            (int)(ctx.flip_st_raw[7] & 0xffffffffu),
            (int)(ctx.flip_st_raw[6] & 0xffffffffu));
-    logmsg("INFO", "fg_rt: flip_st[4..7] %016llx %016llx %016llx %016llx",
-           (unsigned long long)ctx.flip_st_raw[4], (unsigned long long)ctx.flip_st_raw[5],
-           (unsigned long long)ctx.flip_st_raw[6], (unsigned long long)ctx.flip_st_raw[7]);
-    logmsg("OK", "fg_rt: rate=%d test_flip cnt=%u rc=0x%x saw_buf2=%u",
-           ctx.game_flip_rate, ctx.test_flip_cnt, (unsigned)ctx.test_flip_rc, ctx.saw_buf2);
-    logmsg("OK", "fg_rt: agc_calls [0]=%u [1]=%u [2]=%u [3]=%u [4]=%u [5]=%u",
-           ctx.agc_calls[0], ctx.agc_calls[1], ctx.agc_calls[2],
-           ctx.agc_calls[3], ctx.agc_calls[4], ctx.agc_calls[5]);
-    if (ctx.agc0_captured) {
-        unsigned a;
-        logmsg("OK", "fg_rt: agc[0] args rdi=0x%llx rsi=0x%llx rdx=0x%llx",
-               (unsigned long long)ctx.agc0_args[0], (unsigned long long)ctx.agc0_args[1],
-               (unsigned long long)ctx.agc0_args[2]);
-        logmsg("OK", "fg_rt: agc[0] args rcx=0x%llx r8=0x%llx r9=0x%llx",
-               (unsigned long long)ctx.agc0_args[3], (unsigned long long)ctx.agc0_args[4],
-               (unsigned long long)ctx.agc0_args[5]);
-        for (a = 0; a < 6; a++) {
-            uint64_t va = ctx.agc0_args[a];
-            if (va >= 0x100000ull && va < 0x0000800000000000ull) {
-                uint32_t dw[8];
-                memset(dw, 0, sizeof(dw));
-                if (!proc_read(pid, va, (uint8_t *)dw, (uint32_t)sizeof(dw)))
-                    logmsg("INFO", "fg_rt:   agc[0] arg%u @0x%llx: %08x %08x %08x %08x %08x %08x %08x %08x",
-                           a, (unsigned long long)va,
-                           dw[0], dw[1], dw[2], dw[3], dw[4], dw[5], dw[6], dw[7]);
-            }
-        }
-    }
-    if (ctx.agc1_captured) {
-        unsigned a;
-        logmsg("OK", "fg_rt: agc[1] args rdi=0x%llx rsi=0x%llx rdx=0x%llx",
-               (unsigned long long)ctx.agc1_args[0], (unsigned long long)ctx.agc1_args[1],
-               (unsigned long long)ctx.agc1_args[2]);
-        logmsg("OK", "fg_rt: agc[1] args rcx=0x%llx r8=0x%llx r9=0x%llx",
-               (unsigned long long)ctx.agc1_args[3], (unsigned long long)ctx.agc1_args[4],
-               (unsigned long long)ctx.agc1_args[5]);
-        for (a = 0; a < 6; a++) {
-            uint64_t va = ctx.agc1_args[a];
-            if (va >= 0x100000ull && va < 0x0000800000000000ull) {
-                uint32_t dw[8];
-                memset(dw, 0, sizeof(dw));
-                if (!proc_read(pid, va, (uint8_t *)dw, (uint32_t)sizeof(dw)))
-                    logmsg("INFO", "fg_rt:   agc[1] arg%u @0x%llx: %08x %08x %08x %08x %08x %08x %08x %08x",
-                           a, (unsigned long long)va,
-                           dw[0], dw[1], dw[2], dw[3], dw[4], dw[5], dw[6], dw[7]);
-            }
-        }
-        logmsg("OK", "fg_rt: agc[1] live[0..3]: %016llx %016llx %016llx %016llx",
-               (unsigned long long)ctx.agc1_struct[0], (unsigned long long)ctx.agc1_struct[1],
-               (unsigned long long)ctx.agc1_struct[2], (unsigned long long)ctx.agc1_struct[3]);
-        logmsg("OK", "fg_rt: agc[1] live[4..7]: %016llx %016llx %016llx %016llx",
-               (unsigned long long)ctx.agc1_struct[4], (unsigned long long)ctx.agc1_struct[5],
-               (unsigned long long)ctx.agc1_struct[6], (unsigned long long)ctx.agc1_struct[7]);
-    }
-    if (ctx.agc0_captured) {
-        logmsg("OK", "fg_rt: agc[0] live[0..3]: %016llx %016llx %016llx %016llx",
-               (unsigned long long)ctx.agc0_struct[0], (unsigned long long)ctx.agc0_struct[1],
-               (unsigned long long)ctx.agc0_struct[2], (unsigned long long)ctx.agc0_struct[3]);
-        logmsg("OK", "fg_rt: agc[0] live[4..7]: %016llx %016llx %016llx %016llx",
-               (unsigned long long)ctx.agc0_struct[4], (unsigned long long)ctx.agc0_struct[5],
-               (unsigned long long)ctx.agc0_struct[6], (unsigned long long)ctx.agc0_struct[7]);
-    }
-    logmsg("OK", "fg_rt: pace thr_rc=0x%x gpu_rc=0x%x fg_flips=%u skips=%u seq=%u/%u",
+    logmsg("OK", "fg_rt: rate=%d flip_rc=0x%x saw_buf2=%u pace thr_rc=0x%x gpu_rc=0x%x fg_flips=%u skips=%u seq=%u/%u",
+           ctx.game_flip_rate, (unsigned)ctx.test_flip_rc, ctx.saw_buf2,
            (unsigned)ctx.pace_thr_rc, (unsigned)ctx.gpu_rc1,
            ctx.fg_flip_cnt, ctx.fg_skip_cnt, ctx.gpu_done_seq, ctx.pending_seq);
-    {
-        unsigned k;
-        logmsg("OK", "fg_rt: taa_params[0..3]: %016llx %016llx %016llx %016llx",
-               (unsigned long long)ctx.agc0_struct[0], (unsigned long long)ctx.agc0_struct[1],
-               (unsigned long long)ctx.agc0_struct[2], (unsigned long long)ctx.agc0_struct[3]);
-        logmsg("OK", "fg_rt: taa_params[4..7]: %016llx %016llx %016llx %016llx",
-               (unsigned long long)ctx.agc0_struct[4], (unsigned long long)ctx.agc0_struct[5],
-               (unsigned long long)ctx.agc0_struct[6], (unsigned long long)ctx.agc0_struct[7]);
-        logmsg("OK", "fg_rt: taa_p[8..11]:     %016llx %016llx %016llx %016llx",
-               (unsigned long long)ctx.agc1_struct[0], (unsigned long long)ctx.agc1_struct[1],
-               (unsigned long long)ctx.agc1_struct[2], (unsigned long long)ctx.agc1_struct[3]);
-        logmsg("OK", "fg_rt: taa_p[12..15]:    %016llx %016llx %016llx %016llx",
-               (unsigned long long)ctx.agc1_struct[4], (unsigned long long)ctx.agc1_struct[5],
-               (unsigned long long)ctx.agc1_struct[6], (unsigned long long)ctx.agc1_struct[7]);
-        {
-            uint64_t objs[10];
-            unsigned oi;
-            for (oi = 0; oi < 8u; oi++) objs[oi] = ctx.agc1_struct[oi];
-            objs[8] = 0; objs[9] = 0;
-            if (ctx.agc0_struct[0] >= 0x100000000ull)
-                proc_read(pid, ctx.agc0_struct[0] + 8u, (uint8_t *)&objs[8], 8u);
-            if (ctx.agc0_struct[5] >= 0x100000000ull)
-                proc_read(pid, ctx.agc0_struct[5] + 8u, (uint8_t *)&objs[9], 8u);
-            for (k = 0; k < 10u; k++) {
-                uint64_t obj = objs[k];
-                uint32_t d[32];
-                if (obj < 0x100000000ull || obj >= 0x0000004000000000ull || (obj & 7ull))
-                    continue;
-                memset(d, 0, sizeof(d));
-                if (!proc_read(pid, obj, (uint8_t *)d, (uint32_t)sizeof(d))) {
-                    uint64_t tptr = ((uint64_t)d[31] << 32) | d[30];
-                    uint32_t td[8];
-                    if (tptr < 0x100000000ull || tptr >= 0x0000004000000000ull)
-                        tptr = ((uint64_t)d[7] << 32) | d[6];
-                    if (tptr >= 0x100000000ull && tptr < 0x0000004000000000ull &&
-                        !proc_read(pid, tptr, (uint8_t *)td, (uint32_t)sizeof(td))) {
-                        logmsg("OK", "fg_rt: T# x[%u] @0x%llx: %08x %08x %08x %08x %08x %08x %08x %08x",
-                               k, (unsigned long long)tptr,
-                               td[0], td[1], td[2], td[3], td[4], td[5], td[6], td[7]);
-                    } else {
-                        logmsg("INFO", "fg_rt: obj x[%u] @0x%llx: vt=%08x w2=%08x w6=%08x w14=%08x",
-                               k, (unsigned long long)obj, d[0], d[2], d[6], d[14]);
-                    }
-                }
-            }
-        }
-        if (ctx.fg_buf_va) {
-            float vel[16];
-            memset(vel, 0, sizeof(vel));
-            if (!proc_read(pid, ctx.fg_buf_va + 0x01fe0400ull, (uint8_t *)vel, (uint32_t)sizeof(vel))) {
-                logmsg("OK", "fg_rt: vel_samples[0..3]: (%.4f,%.4f) (%.4f,%.4f) (%.4f,%.4f) (%.4f,%.4f)",
-                       (double)vel[0], (double)vel[1], (double)vel[2], (double)vel[3],
-                       (double)vel[4], (double)vel[5], (double)vel[6], (double)vel[7]);
-                logmsg("OK", "fg_rt: vel_samples[4..7]: (%.4f,%.4f) (%.4f,%.4f) (%.4f,%.4f) (%.4f,%.4f)",
-                       (double)vel[8], (double)vel[9], (double)vel[10], (double)vel[11],
-                       (double)vel[12], (double)vel[13], (double)vel[14], (double)vel[15]);
-            }
-        }
-        if (ctx.swap_bufs[0] && ctx.agc0_struct[5] >= 0x100000000ull) {
-            uint64_t sub = 0, tptr = 0;
-            if (!proc_read(pid, ctx.agc0_struct[5] + 8u, (uint8_t *)&sub, 8u) &&
-                sub >= 0x100000000ull &&
-                !proc_read(pid, sub + 0x78u, (uint8_t *)&tptr, 8u) &&
-                tptr >= 0x100000000ull) {
-                uint64_t pool_base = tptr & ~0xfffffull;
-                uint32_t want0 = (uint32_t)(ctx.swap_bufs[0] >> 8);
-                uint32_t want1 = (uint32_t)(ctx.swap_bufs[1] >> 8);
-                uint32_t buf[4096];
-                unsigned off, found = 0;
-                for (off = 0; off < 0x100000u && found < 2u; off += (unsigned)sizeof(buf)) {
-                    if (!proc_read(pid, pool_base + off, (uint8_t *)buf, (uint32_t)sizeof(buf))) {
-                        unsigned j;
-                        for (j = 0; j + 8u <= 4096u; j += 2u) {
-                            if ((buf[j] == want0 || buf[j] == want1) && (buf[j + 3] >> 28) == 9u) {
-                                logmsg("OK", "fg_rt: T# swap @0x%llx: %08x %08x %08x %08x %08x %08x %08x %08x",
-                                       (unsigned long long)(pool_base + off + j * 4u),
-                                       buf[j+0], buf[j+1], buf[j+2], buf[j+3],
-                                       buf[j+4], buf[j+5], buf[j+6], buf[j+7]);
-                                found++;
-                                if (found >= 2u) break;
-                            }
-                        }
-                    }
-                }
-            }
+    if (ctx.fg_buf_va) {
+        uint32_t vel_td[8];
+        memset(vel_td, 0, sizeof(vel_td));
+        if (!proc_read(pid, ctx.fg_buf_va + 0x01fe0180ull, (uint8_t *)vel_td, (uint32_t)sizeof(vel_td))) {
+            uint32_t vw = vel_td[0] ? ((((vel_td[2] & 0xfffu) << 2) | ((vel_td[1] >> 30) & 3u)) + 1u) : 0u;
+            uint32_t vh = vel_td[0] ? (((vel_td[2] >> 14) & 0x3fffu) + 1u) : 0u;
+            logmsg("OK", "fg_rt: T# vel @+0x01fe0180 (%ux%u): %08x %08x %08x %08x %08x %08x %08x %08x",
+                   vw, vh,
+                   vel_td[0], vel_td[1], vel_td[2], vel_td[3],
+                   vel_td[4], vel_td[5], vel_td[6], vel_td[7]);
         }
     }
-    if (ctx.gpu_ctx_va >= 0x100000ull && ctx.gpu_ctx_va < 0x0000800000000000ull) {
-        uint64_t inner = 0, gq[16];
-        if (!proc_read(pid, ctx.gpu_ctx_va + 0x10u, (uint8_t *)&inner, 8) &&
-            inner >= 0x100000ull && inner < 0x0000800000000000ull) {
-            memset(gq, 0, sizeof(gq));
-            if (!proc_read(pid, inner, (uint8_t *)gq, (uint32_t)sizeof(gq))) {
-                unsigned r;
-                logmsg("INFO", "fg_rt: gpu_inner=0x%llx", (unsigned long long)inner);
-                for (r = 0; r < 16; r += 4)
-                    logmsg("INFO", "fg_rt: inner[+%02x] %016llx %016llx %016llx %016llx",
-                           r * 8u,
-                           (unsigned long long)gq[r], (unsigned long long)gq[r+1],
-                           (unsigned long long)gq[r+2], (unsigned long long)gq[r+3]);
-            }
+    if (g_weather_fix) {
+        int32_t w[28];
+        memset(w, 0, sizeof(w));
+        if (!proc_read(pid, base + 0xd796d10u, (uint8_t *)w, (uint32_t)sizeof(w))) {
+            float interp = 0.0f, t_interp = 0.0f, t_dur = 0.0f, t_el = 0.0f;
+            memcpy(&interp, &w[2], 4);
+            memcpy(&t_interp, &w[24], 4);
+            memcpy(&t_dur, &w[25], 4);
+            memcpy(&t_el, &w[26], 4);
+            logmsg("INFO", "weather_fix: prev=%d next=%d interp=%.2f force=%d ovr=%d cyc=%d->%d t=%.2f (%.1f/%.1fs)",
+                   w[0], w[1], (double)interp, w[3], w[5], w[22], w[23],
+                   (double)t_interp, (double)t_el, (double)t_dur);
         }
     }
 }
@@ -2003,6 +2004,7 @@ struct patch_bundle {
     struct patch_site out[3];
     struct patch_site pro_rt_half[4];
     struct patch_site close_fix;
+    struct patch_site weather_fix;
     struct patch_site pro_taa2u;
     struct patch_site low_shadows;
     struct patch_site low_shadows2;
@@ -2109,6 +2111,8 @@ static void format_opt_flags(char *buf, size_t sz, int hz_active) {
         len += (size_t)snprintf(buf + len, sz - len, ", BaseHR");
     if (g_fg_probe)
         len += (size_t)snprintf(buf + len, sz - len, ", FrameGen");
+    if (g_weather_fix)
+        len += (size_t)snprintf(buf + len, sz - len, ", WeatherFix");
 }
 
 /* Transient heap pages needed for a w x h internal resolution at 4K output, from two
@@ -2343,6 +2347,18 @@ static void build_patches(struct patch_bundle *b) {
     b->close_fix.patch[4] = 0x04;
     b->close_fix.patch[5] = 0x00;
     b->close_fix.patch[6] = 0x00;
+
+    /* Dynamic weather cycle fix (weather_fix=1):
+     * CWeatherForecast::GetForecastForDate (0x53bb0f0) -> xor eax, eax; ret (3 bytes)
+     * Forces CWeather to use the native Leonida regional random cycle instead of
+     * the broken 01.002.001 calendar forecast lock. */
+    b->weather_fix.name = "weather_fix";
+    b->weather_fix.rva = WEATHER_FIX_RVA;
+    b->weather_fix.len = WEATHER_FIX_LEN;
+    b->weather_fix.ctx = WEATHER_FIX_CTX;
+    b->weather_fix.patch[0] = 0x31; /* xor eax, eax */
+    b->weather_fix.patch[1] = 0xc0;
+    b->weather_fix.patch[2] = 0xc3; /* ret */
 
     /* PS5 Pro PSSR -> TAA2U switch (0x2afc2c9, 3B: call [rax+0x10] -> nop*3): */
     b->pro_taa2u.name = "pro_taa2u";
@@ -2653,7 +2669,7 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     int taa2u_applied = 0, taa2u_alr = 0;
     int hz_alr = 0, force120_hooked = 0, force120_alr = 0, hz_active = 0;
     int out_alr = 0, rt_half_alr = 0;
-    int close_alr = 0, pro_taa2u_alr = 0, low_shad_alr = 0, low_shad2_alr = 0, rt_shad_alr = 0;
+    int close_alr = 0, weather_alr = 0, pro_taa2u_alr = 0, low_shad_alr = 0, low_shad2_alr = 0, rt_shad_alr = 0;
     int low_refl_alr = 0, low_vol_alr = 0, lod_alr = 0, low_bvh_alr = 0, mb_alr = 0;
     int fg_probe_hooked = 0, fg_probe_alr = 0;
     unsigned long found_ms = elapsed_ms();
@@ -2753,6 +2769,8 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
 
     if (g_close_fix)
         apply_optional_site(pid, base, &b->close_fix, &close_alr);
+    if (g_weather_fix)
+        apply_optional_site(pid, base, &b->weather_fix, &weather_alr);
 
     if (g_refresh_hz != REFRESH_HZ_60) {
         uint8_t tmp[4];
@@ -2811,7 +2829,7 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     format_opt_flags(flags, sizeof(flags), hz_active);
     if (already1 && already2 && (!g_res_pct || taa2u_alr) &&
         (!hz_active || (hz_alr && force120_alr)) && (!g_output_res || out_alr) &&
-        (!g_pro_rt_half || rt_half_alr) && (!g_close_fix || close_alr) &&
+        (!g_pro_rt_half || rt_half_alr) && (!g_close_fix || close_alr) && (!g_weather_fix || weather_alr) &&
         (!g_pro_taa2u || pro_taa2u_alr) && (!g_low_shadows || low_shad_alr) &&
         (g_low_shadows < 2 || low_shad2_alr) && (g_low_shadows < 3 || rt_shad_alr) &&
         (!g_low_reflections || low_refl_alr) && (!g_low_volumetric || low_vol_alr) &&
@@ -2838,7 +2856,7 @@ static int need_early_freeze(void) {
     return need_fast_poll() || g_refresh_hz != REFRESH_HZ_60 || g_output_res != 0 ||
            g_pro_rt_half != 0 || g_pro_taa2u != 0 || g_low_shadows != 0 ||
            g_low_reflections != 0 || g_low_volumetric != 0 || g_lod_scale != 0 ||
-           g_low_bvh != 0 || g_motion_blur == 0 || g_fg_probe != 0;
+           g_low_bvh != 0 || g_motion_blur == 0 || g_fg_probe != 0 || g_weather_fix != 0;
 }
 
 int main(void) {
@@ -2849,7 +2867,7 @@ int main(void) {
     uint32_t patched_pid = 0;
     unsigned poll = 0, fails = 0;
     unsigned long last_wait_log = 0;
-    int first_session = 1;
+    int first_session = 1, replaced = 0;
     char flags[160];
 
     clock_gettime(CLOCK_MONOTONIC, &g_t0);
@@ -2857,11 +2875,13 @@ int main(void) {
     syscall(SYS_thr_set_name, -1, PROC_NAME);
 #endif
 
-    if (lock_instance()) {
+    if (lock_instance(&replaced)) {
         notify("already running, this copy exits");
         return EXIT_ALREADY_RUNNING;
     }
     log_open();
+    if (replaced)
+        logmsg("INFO", "replaced previous daemon instance");
     load_settings();
     logmsg("INFO", "gtavi-unlockfps v%s started (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, close=%u, daemon=%u, fg=%u)",
            TOOL_VERSION, g_target_fps, g_res_pct, refresh_hz_str(g_refresh_hz), g_output_res, g_motion_blur,

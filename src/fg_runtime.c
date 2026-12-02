@@ -1,6 +1,5 @@
 /* fg_runtime.c -- position-independent C runtime injected into GTAVI's .text
- * tail cave for Frame Generation (Stage 3A: AGC call profiling, SetFlipRate
- * tracking, and live buf[2] SubmitFlip verification). */
+ * tail cave for Frame Generation (RDNA2 MCFG compute shader + adaptive pacing). */
 #include "fg_runtime.h"
 
 typedef int32_t  (*fn_reg_bufs2_t)(int32_t, int32_t, int32_t, const void *, int32_t, const void *, int32_t, void *);
@@ -26,14 +25,6 @@ struct agc_submit_info {
 #define STR_HELPER(x) #x
 #define STR(x) STR_HELPER(x)
 
-/* Offsets from fg_entry_table (FG_RT_CAVE_RVA) to syms/ctx fields */
-#define AGC_SYM_DELTA(i)    ((FG_RT_SYMS_RVA - FG_RT_CAVE_RVA) + 0x60 + ((i) * 8))
-#define AGC_CNT_DELTA(i)    ((FG_RT_CTX_RVA  - FG_RT_CAVE_RVA) + 0xc0 + ((i) * 4))
-#define EXEC_CNT_DELTA      ((FG_RT_CTX_RVA  - FG_RT_CAVE_RVA) + 0x34)
-#define AGC_CAP_DELTA(i)    ((FG_RT_CTX_RVA  - FG_RT_CAVE_RVA) + 0xe0 + ((i) * 4))
-#define AGC_ARGS_DELTA(i,a) ((FG_RT_CTX_RVA  - FG_RT_CAVE_RVA) + 0xe8 + ((i) * 48) + ((a) * 8))
-#define AGC_STR_DELTA(i,q)  ((FG_RT_CTX_RVA  - FG_RT_CAVE_RVA) + 0x148 + ((i) * 64) + ((q) * 8))
-
 __asm__(
     ".section .text.entry,\"ax\",@progbits\n"
     ".p2align 3\n"
@@ -48,82 +39,26 @@ __asm__(
     "  .p2align 3\n"
     "  jmp fg_hook_set_flip_rate\n"
     "  .p2align 3\n"
-    "  jmp fg_agc_stub_0\n"
-    "  .p2align 3\n"
-    "  jmp fg_agc_stub_1\n"
-    "  .p2align 3\n"
-    "  jmp fg_agc_stub_2\n"
-    "  .p2align 3\n"
-    "  jmp fg_agc_stub_3\n"
-    "  .p2align 3\n"
-    "  jmp fg_agc_stub_4\n"
-    "  .p2align 3\n"
-    "  jmp fg_agc_stub_5\n"
-    "  .p2align 3\n"
     ".previous\n"
 );
 
-/* Signature-agnostic, XOM-safe tail-call counter stubs for the 6 libSceAgcDriver
- * GOT slots. Clobbers ONLY r11 (caller-saved scratch); preserves all args/XMM/stack. */
-#define DEFINE_AGC_STUB(i) \
-    __asm__( \
-        ".text\n" \
-        "fg_agc_stub_" #i ":\n" \
-        "  lea fg_entry_table(%rip), %r11\n" \
-        "  incl " STR(AGC_CNT_DELTA(i)) "(%r11)\n" \
-        "  jmp *" STR(AGC_SYM_DELTA(i)) "(%r11)\n" \
-    )
-
-#define DEFINE_AGC_CAP_STUB(i, ptr_reg) \
-    __asm__( \
-        ".text\n" \
-        "fg_agc_stub_" #i ":\n" \
-        "  lea fg_entry_table(%rip), %r11\n" \
-        "  incl " STR(AGC_CNT_DELTA(i)) "(%r11)\n" \
-        "  cmpl $30, " STR(EXEC_CNT_DELTA) "(%r11)\n" \
-        "  jb 1f\n" \
-        "  cmpl $0, " STR(AGC_CAP_DELTA(i)) "(%r11)\n" \
-        "  jne 1f\n" \
-        "  movl $1, " STR(AGC_CAP_DELTA(i)) "(%r11)\n" \
-        "  movq %rdi, " STR(AGC_ARGS_DELTA(i, 0)) "(%r11)\n" \
-        "  movq %rsi, " STR(AGC_ARGS_DELTA(i, 1)) "(%r11)\n" \
-        "  movq %rdx, " STR(AGC_ARGS_DELTA(i, 2)) "(%r11)\n" \
-        "  movq %rcx, " STR(AGC_ARGS_DELTA(i, 3)) "(%r11)\n" \
-        "  movq %r8,  " STR(AGC_ARGS_DELTA(i, 4)) "(%r11)\n" \
-        "  movq %r9,  " STR(AGC_ARGS_DELTA(i, 5)) "(%r11)\n" \
-        "  testq " ptr_reg ", " ptr_reg "\n" \
-        "  jz 1f\n" \
-        "  movq 0x00(" ptr_reg "), %r10; movq %r10, " STR(AGC_STR_DELTA(i, 0)) "(%r11)\n" \
-        "  movq 0x08(" ptr_reg "), %r10; movq %r10, " STR(AGC_STR_DELTA(i, 1)) "(%r11)\n" \
-        "  movq 0x10(" ptr_reg "), %r10; movq %r10, " STR(AGC_STR_DELTA(i, 2)) "(%r11)\n" \
-        "  movq 0x18(" ptr_reg "), %r10; movq %r10, " STR(AGC_STR_DELTA(i, 3)) "(%r11)\n" \
-        "  movq 0x20(" ptr_reg "), %r10; movq %r10, " STR(AGC_STR_DELTA(i, 4)) "(%r11)\n" \
-        "  movq 0x28(" ptr_reg "), %r10; movq %r10, " STR(AGC_STR_DELTA(i, 5)) "(%r11)\n" \
-        "  movq 0x30(" ptr_reg "), %r10; movq %r10, " STR(AGC_STR_DELTA(i, 6)) "(%r11)\n" \
-        "  movq 0x38(" ptr_reg "), %r10; movq %r10, " STR(AGC_STR_DELTA(i, 7)) "(%r11)\n" \
-        "1:\n" \
-        "  jmp *" STR(AGC_SYM_DELTA(i)) "(%r11)\n" \
-    )
-
-DEFINE_AGC_CAP_STUB(0, "%rdi");
-DEFINE_AGC_CAP_STUB(1, "%rsi");
-DEFINE_AGC_STUB(2);
-DEFINE_AGC_STUB(3);
-DEFINE_AGC_STUB(4);
-DEFINE_AGC_STUB(5);
-
-/* PS5 .text is execute-only (XOM): compute pointers via LEA + immediate,
- * never reading data from .text. */
-static inline const struct fg_rt_syms *fg_syms(void) {
+/* PS5 .text is execute-only (XOM): compute eboot base via LEA + patched 32-bit
+ * cave RVA immediate without ever reading data from .text. */
+static __attribute__((noinline)) uintptr_t fg_base(void) {
     uintptr_t cave_va;
-    __asm__("lea fg_entry_table(%%rip), %0" : "=r"(cave_va));
-    return (const struct fg_rt_syms *)(cave_va + (uint64_t)(FG_RT_SYMS_RVA - FG_RT_CAVE_RVA));
+    uint64_t cave_rva;
+    __asm__("lea fg_entry_table(%%rip), %0\n\t"
+            "movl $" STR(FG_RT_CAVE_MAGIC) ", %k1"
+            : "=r"(cave_va), "=r"(cave_rva));
+    return cave_va - cave_rva;
+}
+
+static inline const struct fg_rt_syms *fg_syms(void) {
+    return (const struct fg_rt_syms *)(fg_base() + (uint64_t)FG_RT_SYMS_RVA);
 }
 
 static inline struct fg_rt_ctx *fg_ctx(void) {
-    uintptr_t cave_va;
-    __asm__("lea fg_entry_table(%%rip), %0" : "=r"(cave_va));
-    return (struct fg_rt_ctx *)(cave_va + (uint64_t)(FG_RT_CTX_RVA - FG_RT_CAVE_RVA));
+    return (struct fg_rt_ctx *)(fg_base() + (uint64_t)FG_RT_CTX_RVA);
 }
 
 static inline uint64_t read_rage_gpu_ctx(void) {
@@ -146,17 +81,19 @@ static inline void emit_release_mem(volatile uint32_t *p, uint64_t addr, uint32_
 }
 
 static inline uint32_t target_frame_us(const struct fg_rt_ctx *c) {
-    if (c->game_flip_rate == 1)
-        return 33367u; /* 30 -> 60 FPS on 59.94/60 Hz HDMI (2 VBlanks = 33.367 ms) */
-    if (c->game_flip_rate == 3)
-        return 33333u; /* 30 -> 60 FPS on 120 Hz */
+    int32_t rate = __atomic_load_n(&c->game_flip_rate, __ATOMIC_RELAXED);
+    if (rate == 1 || rate == 3)
+        return 33367u; /* 30 -> 60 FPS on 59.94/119.88 Hz HDMI (2 or 4 VBlanks = 33.367 ms) */
     return 25000u;     /* 40 -> 80 FPS */
 }
 
-static inline void fill_swap_tsharp(volatile uint32_t *t, uint64_t va) {
+static inline void fill_swap_tsharp(volatile uint32_t *t, uint64_t va,
+                                    uint32_t out_w, uint32_t out_h) {
+    uint32_t wm1 = out_w - 1u;
+    uint32_t hm1 = out_h - 1u;
     t[0] = (uint32_t)(va >> 8);
-    t[1] = 0xc3200000u | (uint32_t)((va >> 40) & 0xffu);
-    t[2] = 0x021bc3bfu; /* 3840x2160 */
+    t[1] = 0x03200000u | ((wm1 & 3u) << 30) | (uint32_t)((va >> 40) & 0xffu);
+    t[2] = ((wm1 >> 2) & 0xfffu) | ((hm1 & 0x3fffu) << 14);
     t[3] = 0x91b00facu; /* 2D, sw_mode=27, RGBA (R10G10B10A2_UNORM) */
     t[4] = 0u;
     t[5] = 0x00700000u;
@@ -167,7 +104,8 @@ static inline void fill_swap_tsharp(volatile uint32_t *t, uint64_t va) {
 static void pace_game_frame(const struct fg_rt_syms *s, struct fg_rt_ctx *c, uint64_t *now_io) {
     uint64_t now = *now_io;
     uint32_t target_us = target_frame_us(c);
-    if (!c->pace_started || c->pace_thr_rc != 0 || !c->last_exec_us ||
+    if (!__atomic_load_n(&c->pace_started, __ATOMIC_ACQUIRE) ||
+        c->pace_thr_rc != 0 || !c->last_exec_us ||
         !s->fn_usleep || !s->fn_proc_time_us)
         return;
     fn_usleep_t do_usleep = (fn_usleep_t)(uintptr_t)s->fn_usleep;
@@ -197,23 +135,24 @@ static void *fg_pace_thread(void *arg) {
     fn_submit_flip_t sub_flip = (fn_submit_flip_t)(uintptr_t)s->fn_submit_flip;
     volatile uint32_t *fence = (volatile uint32_t *)(uintptr_t)(c->fg_buf_va + 0x01fe0100ull);
     uint32_t last_seq = 0u;
-    uint64_t last_real_ts = 0ull;
+    uint64_t last_seen_real_ts = 0ull;
     uint64_t last_fg_flip_us = 0ull;
     (void)arg;
 
     for (;;) {
-        uint32_t seq = c->pending_seq;
+        uint32_t seq = __atomic_load_n(&c->pending_seq, __ATOMIC_ACQUIRE);
+        int32_t vo_h = __atomic_load_n(&c->vo_handle, __ATOMIC_RELAXED);
         if (seq == last_seq) {
-            if (c->vo_handle > 0) {
+            if (vo_h > 0) {
                 uint64_t st0[16];
                 int k;
                 for (k = 0; k < 16; k++) st0[k] = 0;
-                if (get_fst(c->vo_handle, st0) == 0) {
+                if (get_fst(vo_h, st0) == 0) {
                     int cb0 = (int)(st0[7] & 0xffffffffu);
                     if (cb0 == 0 || cb0 == 1) {
-                        c->last_real_buf = (uint32_t)cb0;
-                        if (st0[1] > last_real_ts)
-                            last_real_ts = st0[1];
+                        __atomic_store_n(&c->last_real_buf, (uint32_t)cb0, __ATOMIC_RELAXED);
+                        if (st0[1] > last_seen_real_ts)
+                            last_seen_real_ts = st0[1];
                     }
                 }
             }
@@ -222,26 +161,25 @@ static void *fg_pace_thread(void *arg) {
         }
         last_seq = seq;
 
-        if (c->vo_handle > 0) {
-            uint64_t st0[16];
-            int k;
-            for (k = 0; k < 16; k++) st0[k] = 0;
-            if (get_fst(c->vo_handle, st0) == 0) {
-                int cb0 = (int)(st0[7] & 0xffffffffu);
-                if (cb0 == 0 || cb0 == 1) {
-                    c->last_real_buf = (uint32_t)cb0;
-                    if (st0[1] > last_real_ts)
-                        last_real_ts = st0[1];
-                }
-            }
-        }
         uint64_t start_us = c->frame_ts_us;
-        uint32_t frame_us = target_frame_us(c);
-        int is_60hz = (c->game_flip_rate == 1);
-        uint32_t half_dt = frame_us >> 1; /* 12500 us for 40->80, 16683 us for 30->60 */
-        uint32_t lead_dt = is_60hz ? 0u : ((half_dt > 2000u) ? (half_dt - 2000u) : half_dt);
+        uint64_t base_real_ts = c->pending_base_ts;
+        int64_t flip_arg = c->pending_flip_arg;
+        int32_t flip_rate = __atomic_load_n(&c->game_flip_rate, __ATOMIC_RELAXED);
+        int is_60hz = (flip_rate == 1);
+        uint32_t base_frame_us = target_frame_us(c);
+        uint32_t avg_us = __atomic_load_n(&c->avg_dt_us, __ATOMIC_RELAXED);
+        uint32_t frame_us = base_frame_us;
+        if (!is_60hz && avg_us > base_frame_us)
+            frame_us = (avg_us > 40000u) ? 40000u : avg_us;
+
+        uint32_t half_dt = frame_us >> 1; /* 16683 us for 30->60, 12500+ us for 40->80/VRR */
+        uint32_t margin_us = (flip_rate == 3) ? 2500u : 1200u;
+        uint32_t lead_dt = is_60hz ? 0u : ((half_dt > margin_us) ? (half_dt - margin_us) : half_dt);
+
+        if (base_real_ts > last_seen_real_ts)
+            last_seen_real_ts = base_real_ts;
+
         uint64_t target_us = start_us + (uint64_t)lead_dt;
-        uint64_t base_real_ts = last_real_ts;
         if (!is_60hz && base_real_ts && start_us >= base_real_ts &&
             (start_us - base_real_ts) < (uint64_t)frame_us) {
             target_us = base_real_ts + (uint64_t)lead_dt;
@@ -250,120 +188,170 @@ static void *fg_pace_thread(void *arg) {
             ? ((base_real_ts ? base_real_ts : start_us) + 14500ull)
             : (target_us + (uint64_t)frame_us);
 
+        uint64_t last_fst_poll_us = 0ull;
+        uint32_t cur_pending = 1u;
+
         for (;;) {
             uint64_t now = get_time();
             uint32_t fv = *fence;
-            uint32_t cur_pending = 1u;
-            c->gpu_done_seq = fv;
-            if (c->vo_handle > 0) {
+            __atomic_store_n(&c->gpu_done_seq, fv, __ATOMIC_RELAXED);
+
+            if (vo_h > 0 && (!last_fst_poll_us || now >= last_fst_poll_us + 100ull ||
+                             (fv >= seq && now >= target_us))) {
                 uint64_t st0[16];
                 int k;
                 for (k = 0; k < 16; k++) st0[k] = 0;
-                if (get_fst(c->vo_handle, st0) == 0) {
+                last_fst_poll_us = now;
+                if (get_fst(vo_h, st0) == 0) {
                     int cb0 = (int)(st0[7] & 0xffffffffu);
                     cur_pending = (uint32_t)(st0[6] >> 32);
                     if (cb0 == 0 || cb0 == 1) {
-                        c->last_real_buf = (uint32_t)cb0;
-                        if (st0[1] > last_real_ts)
-                            last_real_ts = st0[1];
+                        __atomic_store_n(&c->last_real_buf, (uint32_t)cb0, __ATOMIC_RELAXED);
+                        if (st0[1] > last_seen_real_ts) {
+                            last_seen_real_ts = st0[1];
+                            if (!base_real_ts) {
+                                /* Real frame N-1 landed after submit_fg_job (GPU spike):
+                                 * anchor to N-1 instead of falsely marking N-1 as late. */
+                                base_real_ts = st0[1];
+                                if (!is_60hz) {
+                                    target_us = base_real_ts + (uint64_t)lead_dt;
+                                    deadline_us = target_us + (uint64_t)frame_us;
+                                } else {
+                                    deadline_us = base_real_ts + 14500ull;
+                                }
+                            }
+                        }
                     }
                 }
             }
-            if (now >= deadline_us || (base_real_ts && last_real_ts > base_real_ts))
+
+            if (now >= deadline_us || (base_real_ts && last_seen_real_ts > base_real_ts))
                 break;
             if (fv >= seq && now >= target_us && (!is_60hz || cur_pending == 0u))
                 break;
+
             if (target_us > now + 1500ull)
                 do_usleep(1000u);
+            else if (target_us > now + 400ull)
+                do_usleep(200u);
+            else if (fv < seq || (is_60hz && cur_pending != 0u))
+                do_usleep(100u);
             else
-                do_usleep(250u);
+                __asm__ volatile("pause" ::: "memory");
         }
 
-        if (*fence >= seq && c->vo_handle > 0) {
+        if (*fence >= seq && vo_h > 0) {
+            const volatile uint32_t *dt_cur = (const volatile uint32_t *)(uintptr_t)(
+                c->fg_buf_va + 0x01fe0000ull + ((seq & 1u) ? 0x0600ull : 0x0500ull));
+            if (dt_cur[34] == 0u) {
+                __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
+                continue;
+            }
             uint64_t now_flip = get_time();
             uint64_t min_gap = (uint64_t)(frame_us / 2u);
             if (last_fg_flip_us && now_flip > last_fg_flip_us &&
                 (now_flip - last_fg_flip_us) < min_gap) {
-                c->fg_skip_cnt++;
+                __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
                 continue;
             }
             uint64_t st[16];
             int i;
             for (i = 0; i < 16; i++) st[i] = 0;
-            if (get_fst(c->vo_handle, st) == 0) {
+            if (get_fst(vo_h, st) == 0) {
                 int cb = (int)(st[7] & 0xffffffffu);
                 uint32_t pending = (uint32_t)(st[6] >> 32);
                 /* Strict monotonic guard: never flip (N-1)+0.5 if real frame N already landed */
                 int late = ((cb == 0 || cb == 1) && base_real_ts && st[1] > base_real_ts);
                 uint32_t max_pending = is_60hz ? 0u : 1u;
                 if (!late && pending <= max_pending) {
-                    int32_t rc = sub_flip(c->vo_handle, 2, 1, c->pending_flip_arg);
-                    c->test_flip_rc = rc;
+                    int32_t rc = sub_flip(vo_h, 2, 1, flip_arg);
+                    __atomic_store_n(&c->test_flip_rc, rc, __ATOMIC_RELAXED);
                     if (rc == 0) {
-                        c->fg_flip_cnt++;
+                        __atomic_fetch_add(&c->fg_flip_cnt, 1u, __ATOMIC_RELAXED);
                         last_fg_flip_us = now_flip;
                     } else {
-                        c->fg_skip_cnt++;
+                        __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
                     }
                 } else {
-                    c->fg_skip_cnt++;
+                    __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
                 }
             }
         } else {
-            c->fg_skip_cnt++;
+            __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
         }
     }
     return 0;
 }
 
 static void submit_fg_job(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
-                          uint64_t now_us, int cur_buf, int64_t flip_arg) {
+                          uint64_t now_us, int cur_buf, int64_t flip_arg,
+                          uint64_t base_real_ts) {
     uint64_t scratch_va;
     uint32_t seq;
     uint64_t cb_va;
     volatile uint32_t *cb;
+    volatile uint32_t *fence;
     uint64_t src, dst;
     uint32_t rem, n;
     struct agc_submit_info info;
     fn_agc_compute_t submit_compute;
 
-    if (!c->fg_buf_va || !s->fn_agc[1])
+    if (!c->fg_buf_va || !s->fn_agc_compute)
         return;
 
     if (cur_buf == 0 || cur_buf == 1)
-        c->last_real_buf = (uint32_t)cur_buf;
+        __atomic_store_n(&c->last_real_buf, (uint32_t)cur_buf, __ATOMIC_RELAXED);
 
-    if (!c->pace_started && c->exec_count >= 35u &&
+    if (!__atomic_load_n(&c->pace_started, __ATOMIC_RELAXED) && c->exec_count >= 35u &&
         s->fn_pth_create && s->fn_usleep && s->fn_proc_time_us &&
         s->fn_get_flip_st && s->fn_submit_flip) {
         void *thr = 0;
-        volatile uint32_t *fence = (volatile uint32_t *)(uintptr_t)(c->fg_buf_va + 0x01fe0100ull);
+        fence = (volatile uint32_t *)(uintptr_t)(c->fg_buf_va + 0x01fe0100ull);
         *fence = 0u;
-        if (s->shader_size > 0u && s->shader_size <= 768u) {
+        if (s->shader_size > 0u && s->shader_size <= sizeof(s->shader_code)) {
             volatile uint8_t *sh_dst = (volatile uint8_t *)(uintptr_t)(c->fg_buf_va + 0x01fe0800ull);
             uint32_t j;
             for (j = 0u; j < s->shader_size; j++)
                 sh_dst[j] = s->shader_code[j];
             __asm__ volatile("sfence" ::: "memory");
         }
-        c->pace_started = 1u;
         c->pace_thr_rc = ((fn_pth_create_t)(uintptr_t)s->fn_pth_create)(
             &thr, 0, fg_pace_thread, 0, s->thr_name);
         c->pace_thr_handle = (uint64_t)(uintptr_t)thr;
+        __atomic_store_n(&c->pace_started, 1u, __ATOMIC_RELEASE);
         if (c->pace_thr_rc == 0 && c->vo_handle > 0 && s->fn_set_flip_rate)
             ((fn_set_flip_rate_t)(uintptr_t)s->fn_set_flip_rate)(c->vo_handle, 0);
         return;
     }
 
-    if (!c->pace_started || c->pace_thr_rc != 0)
+    if (!__atomic_load_n(&c->pace_started, __ATOMIC_RELAXED) || c->pace_thr_rc != 0)
         return;
 
-    src = c->swap_bufs[c->last_real_buf & 1u];
+    uint32_t curr_idx = __atomic_load_n(&c->last_real_buf, __ATOMIC_RELAXED) & 1u;
+    src = c->swap_bufs[curr_idx];
     if (!src)
         return;
 
     scratch_va = c->fg_buf_va + 0x01fe0000ull;
-    seq = c->pending_seq + 1u;
+    fence = (volatile uint32_t *)(uintptr_t)(scratch_va + 0x0100ull);
+    seq = __atomic_load_n(&c->pending_seq, __ATOMIC_RELAXED) + 1u;
+
+    /* 2-slot ring buffer guard: ensure previous use of slot (seq - 2) finished on GPU */
+    if (seq > 2u && *fence < seq - 2u) {
+        uint32_t spins = 0u;
+        while (*fence < seq - 2u && spins < 40u) {
+            if (s->fn_usleep)
+                ((fn_usleep_t)(uintptr_t)s->fn_usleep)(250u);
+            else
+                __asm__ volatile("pause" ::: "memory");
+            spins++;
+        }
+        if (*fence < seq - 2u) {
+            __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
+            return;
+        }
+    }
+
     /* 2-slot ring buffer at +0x1000 / +0x2000 (4 KB per slot) */
     cb_va = scratch_va + ((seq & 1u) ? 0x2000ull : 0x1000ull);
     cb = (volatile uint32_t *)(uintptr_t)cb_va;
@@ -375,13 +363,14 @@ static void submit_fg_job(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
         uint64_t desc_va = scratch_va + ((seq & 1u) ? 0x0600ull : 0x0500ull);
         volatile uint32_t *dt = (volatile uint32_t *)(uintptr_t)desc_va;
         const volatile uint32_t *vel_td = (const volatile uint32_t *)(uintptr_t)(scratch_va + 0x180ull);
-        uint32_t curr_idx = c->last_real_buf & 1u;
+        uint32_t out_w = s->out_w ? s->out_w : 3840u;
+        uint32_t out_h = s->out_h ? s->out_h : 2160u;
         uint32_t vel_w = 2112u, vel_h = 1188u, vel_ok = 0u;
         int j;
 
-        fill_swap_tsharp(dt + 0,  c->swap_bufs[curr_idx]);
-        fill_swap_tsharp(dt + 8,  c->swap_bufs[curr_idx ^ 1u]);
-        fill_swap_tsharp(dt + 16, dst);
+        fill_swap_tsharp(dt + 0,  c->swap_bufs[curr_idx], out_w, out_h);
+        fill_swap_tsharp(dt + 8,  c->swap_bufs[curr_idx ^ 1u], out_w, out_h);
+        fill_swap_tsharp(dt + 16, dst, out_w, out_h);
         for (j = 0; j < 8; j++)
             dt[24 + j] = vel_td[j];
         if (vel_td[0] != 0u) {
@@ -393,10 +382,26 @@ static void submit_fg_job(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
                 vel_ok = 1u;
             }
         }
+        /* +0x80: vel_w, vel_h, vel_ok, max_x */
         dt[32] = vel_w;
         dt[33] = vel_h;
         dt[34] = vel_ok;
-        dt[35] = 0u;
+        dt[35] = out_w - 1u;
+        /* +0x90: max_y, hud_top_y, hud_mm_x, hud_mm_y (scaled proportionally from 4K) */
+        dt[36] = out_h - 1u;
+        dt[37] = (out_h * 180u) / 2160u;
+        dt[38] = (out_w * 820u) / 3840u;
+        dt[39] = (out_h * 1580u) / 2160u;
+        /* +0xa0: IEEE-754 bits of 1/out_w, 1/out_h, 0.5*out_w, 0.5*out_h */
+        dt[40] = s->inv_out_w_bits ? s->inv_out_w_bits : 0x39888889u;
+        dt[41] = s->inv_out_h_bits ? s->inv_out_h_bits : 0x39f2b9d6u;
+        dt[42] = s->half_out_w_bits ? s->half_out_w_bits : 0x44f00000u;
+        dt[43] = s->half_out_h_bits ? s->half_out_h_bits : 0x44870000u;
+        /* +0xb0: hud_br_x, hud_br_y (bottom-right HUD/phone popup), ret_x0, ret_y0 */
+        dt[44] = (out_w * 3000u) / 3840u;
+        dt[45] = (out_h * 1580u) / 2160u;
+        dt[46] = (out_w >> 1) - 24u;
+        dt[47] = (out_h >> 1) - 24u;
 
         /* COMPUTE_PGM_LO / HI (sh_off 0x20c) */
         cb[n++] = 0xc0027602u; cb[n++] = 0x0000020cu;
@@ -422,10 +427,10 @@ static void submit_fg_job(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
         cb[n++] = 0xc0027602u; cb[n++] = 0x00000240u;
         cb[n++] = (uint32_t)(desc_va & 0xffffffffu);
         cb[n++] = (uint32_t)(desc_va >> 32);
-        /* PKT3_DISPATCH_DIRECT (opcode 0x15, count 3, shader_type=1): 480x270 = 3840x2160 */
+        /* PKT3_DISPATCH_DIRECT (opcode 0x15, count 3, shader_type=1) */
         cb[n++] = 0xc0031502u;
-        cb[n++] = 480u;
-        cb[n++] = 270u;
+        cb[n++] = (out_w + 7u) >> 3;
+        cb[n++] = (out_h + 7u) >> 3;
         cb[n++] = 1u;
         cb[n++] = 0x00000005u; /* COMPUTE_SHADER_EN | FORCE_START_AT_000 (Wave64) */
     } else {
@@ -453,20 +458,19 @@ static void submit_fg_job(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
     info.num_dwords = n;
     info.flags = 0u;
     info.pad[0] = 0u; info.pad[1] = 0u; info.pad[2] = 0u;
-    submit_compute = (fn_agc_compute_t)(uintptr_t)s->fn_agc[1];
+    submit_compute = (fn_agc_compute_t)(uintptr_t)s->fn_agc_compute;
     c->gpu_rc1 = submit_compute(0x48u, &info);
     if (c->gpu_rc1 == 0) {
         c->frame_ts_us = now_us;
         c->pending_flip_arg = flip_arg;
-        __asm__ volatile("" ::: "memory");
-        c->pending_seq = seq;
+        c->pending_base_ts = base_real_ts;
+        __atomic_store_n(&c->pending_seq, seq, __ATOMIC_RELEASE);
     }
 }
 
 static void record_upscaler_frame(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
-                                  uint32_t mode, void *ctx, void *params) {
+                                  uint32_t mode, void *params) {
     uint64_t now = 0;
-    uint64_t prev_exec = c->last_exec_us;
     fn_proc_time_us_t get_time = (fn_proc_time_us_t)(uintptr_t)s->fn_proc_time_us;
     fn_get_flip_st_t get_fst = (fn_get_flip_st_t)(uintptr_t)s->fn_get_flip_st;
     fn_usleep_t do_usleep = (fn_usleep_t)(uintptr_t)s->fn_usleep;
@@ -475,45 +479,46 @@ static void record_upscaler_frame(const struct fg_rt_syms *s, struct fg_rt_ctx *
         now = get_time();
     c->exec_count++;
     c->exec_mode = mode;
-    c->last_ctx_va = (uint64_t)(uintptr_t)ctx;
-    c->last_params_va = (uint64_t)(uintptr_t)params;
     c->gpu_ctx_va = read_rage_gpu_ctx();
 
     if (c->vo_handle > 0 && get_fst) {
         uint64_t st[16];
+        uint64_t prev_flip_ts = c->last_real_flip_ts;
+        uint64_t wait_start = now;
         int i;
-        /* Wait briefly (up to 10 ms from prev frame) until real frame N-1 lands on HDMI */
+
+        /* Wait briefly (up to 6 ms from entering upscaler) until real frame N-1 lands on HDMI.
+         * Timed from wait_start (not prev_exec) so GPU-bound dips below 40 FPS still wait cleanly. */
         for (;;) {
             for (i = 0; i < 16; i++) st[i] = 0;
             c->flip_st_rc = get_fst(c->vo_handle, st);
-            if (c->flip_st_rc != 0 || !prev_exec || !get_time || !do_usleep)
+            if (c->flip_st_rc != 0 || !prev_flip_ts || !get_time || !do_usleep)
                 break;
             int cb_wait = (int)(st[7] & 0xffffffffu);
-            if ((cb_wait == 0 || cb_wait == 1) && st[1] > prev_exec)
+            if ((cb_wait == 0 || cb_wait == 1) && st[1] > prev_flip_ts)
                 break;
             now = get_time();
-            if (now <= prev_exec || (now - prev_exec) >= 10000ull)
+            if (now <= wait_start || (now - wait_start) >= 6000ull)
                 break;
-            do_usleep(500u);
+            do_usleep(400u);
         }
         if (get_time)
             now = get_time();
         if (c->flip_st_rc == 0) {
+            uint64_t base_real_ts = 0ull;
             for (i = 0; i < 8; i++)
                 c->flip_st_raw[i] = st[i];
             int cur_buf = (int)(st[7] & 0xffffffffu);
-            if (cur_buf == 2)
+            if (cur_buf == 2) {
                 c->saw_buf2++;
-            else if (cur_buf == 0 || cur_buf == 1)
-                c->last_real_buf = (uint32_t)cur_buf;
-            if (c->exec_count == 36u) {
-                if (params) {
-                    int j;
-                    const uint64_t *p = (const uint64_t *)params;
-                    for (j = 0; j < 8; j++) {
-                        c->agc0_struct[j] = p[j];
-                        c->agc1_struct[j] = p[j + 8];
-                    }
+            } else if (cur_buf == 0 || cur_buf == 1) {
+                __atomic_store_n(&c->last_real_buf, (uint32_t)cur_buf, __ATOMIC_RELAXED);
+                if (st[1] > prev_flip_ts) {
+                    c->last_real_flip_ts = st[1];
+                    base_real_ts = st[1];
+                } else if (!prev_flip_ts && st[1]) {
+                    c->last_real_flip_ts = st[1];
+                    base_real_ts = st[1];
                 }
             }
             if (c->fg_buf_va && params) {
@@ -532,7 +537,7 @@ static void record_upscaler_frame(const struct fg_rt_syms *s, struct fg_rt_ctx *
                 }
             }
             if ((s->flags & 4u) && (c->reg_state & 8u)) {
-                submit_fg_job(s, c, now, cur_buf, (int64_t)st[3]);
+                submit_fg_job(s, c, now, cur_buf, (int64_t)st[3], base_real_ts);
             }
         }
     }
@@ -542,8 +547,10 @@ static void record_upscaler_frame(const struct fg_rt_syms *s, struct fg_rt_ctx *
         pace_game_frame(s, c, &now);
         if (c->last_exec_us && now > c->last_exec_us) {
             uint32_t dt = (uint32_t)(now - c->last_exec_us);
+            uint32_t prev_avg = __atomic_load_n(&c->avg_dt_us, __ATOMIC_RELAXED);
+            uint32_t new_avg = prev_avg ? ((prev_avg * 7u + dt) >> 3) : dt;
             c->last_dt_us = dt;
-            c->avg_dt_us = c->avg_dt_us ? ((c->avg_dt_us * 7u + dt) >> 3) : dt;
+            __atomic_store_n(&c->avg_dt_us, new_avg, __ATOMIC_RELAXED);
         }
         c->last_exec_us = now;
     }
@@ -562,7 +569,7 @@ int32_t fg_hook_reg_bufs2(int32_t handle, int32_t set_idx, int32_t start_idx,
 
     if (set_idx == 0 && start_idx == 0 && num == 2 && bufs) {
         const uint64_t *b = (const uint64_t *)bufs;
-        c->vo_handle = handle;
+        __atomic_store_n(&c->vo_handle, handle, __ATOMIC_RELAXED);
         c->swap_bufs[0] = b[0];
         c->swap_bufs[1] = b[4]; /* sizeof(SceVideoOutBuffers) == 32 bytes */
         c->reg_state |= 1u;
@@ -623,8 +630,9 @@ __attribute__((used, visibility("hidden")))
 int32_t fg_hook_set_flip_rate(int32_t handle, int32_t rate) {
     const struct fg_rt_syms *s = fg_syms();
     struct fg_rt_ctx *c = fg_ctx();
-    c->game_flip_rate = rate;
-    if ((s->flags & 4u) && c->pace_started && c->pace_thr_rc == 0 && rate > 0)
+    __atomic_store_n(&c->game_flip_rate, rate, __ATOMIC_RELAXED);
+    if ((s->flags & 4u) && __atomic_load_n(&c->pace_started, __ATOMIC_ACQUIRE) &&
+        c->pace_thr_rc == 0 && rate > 0)
         rate = 0; /* unlock VideoOut to 120 Hz / VRR so 80 Hz FG flips fit */
     return ((fn_set_flip_rate_t)(uintptr_t)s->fn_set_flip_rate)(handle, rate);
 }
@@ -633,7 +641,7 @@ __attribute__((used, visibility("hidden")))
 void *fg_hook_taa2u_exec(void *out, void *ctx, void *params) {
     const struct fg_rt_syms *s = fg_syms();
     struct fg_rt_ctx *c = fg_ctx();
-    record_upscaler_frame(s, c, 6u, ctx, params);
+    record_upscaler_frame(s, c, 6u, params);
     return ((fn_upscaler_exec_t)(uintptr_t)s->fn_taa2u_exec)(out, ctx, params);
 }
 
@@ -641,6 +649,6 @@ __attribute__((used, visibility("hidden")))
 void *fg_hook_pssr_exec(void *out, void *ctx, void *params) {
     const struct fg_rt_syms *s = fg_syms();
     struct fg_rt_ctx *c = fg_ctx();
-    record_upscaler_frame(s, c, 5u, ctx, params);
+    record_upscaler_frame(s, c, 5u, params);
     return ((fn_upscaler_exec_t)(uintptr_t)s->fn_pssr_exec)(out, ctx, params);
 }
