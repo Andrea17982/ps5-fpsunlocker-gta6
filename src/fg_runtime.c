@@ -263,7 +263,9 @@ static void *fg_pace_thread(void *arg) {
                 /* Strict monotonic guard: never flip (N-1)+0.5 if real frame N already landed */
                 int late = ((cb == 0 || cb == 1) && base_real_ts && st[1] > base_real_ts);
                 uint32_t max_pending = is_60hz ? 0u : 1u;
-                if (!late && pending <= max_pending) {
+                if (!late && pending <= max_pending &&
+                    (__atomic_load_n(&c->reg_state, __ATOMIC_ACQUIRE) & FG_BUFFER_REGISTERED) &&
+                    vo_h == __atomic_load_n(&c->vo_handle, __ATOMIC_RELAXED)) {
                     int32_t rc = sub_flip(vo_h, 2, 1, flip_arg);
                     __atomic_store_n(&c->test_flip_rc, rc, __ATOMIC_RELAXED);
                     if (rc == 0) {
@@ -551,7 +553,8 @@ static void record_upscaler_frame(const struct fg_rt_syms *s, struct fg_rt_ctx *
                     }
                 }
             }
-            if ((s->flags & 4u) && (c->reg_state & 8u)) {
+            if ((s->flags & 4u) &&
+                (__atomic_load_n(&c->reg_state, __ATOMIC_ACQUIRE) & FG_BUFFER_REGISTERED)) {
                 /* Never dispatch FG on stale N-2 if N-1 hasn't landed on HDMI yet
                  * (cur_buf == 2 or unchanged flip_ts would swap curr/prev backwards). */
                 if (!__atomic_load_n(&c->pace_started, __ATOMIC_RELAXED) || base_real_ts != 0ull) {
@@ -584,12 +587,12 @@ int32_t fg_hook_reg_bufs2(int32_t handle, int32_t set_idx, int32_t start_idx,
     const struct fg_rt_syms *s = fg_syms();
     struct fg_rt_ctx *c = fg_ctx();
     fn_reg_bufs2_t orig = (fn_reg_bufs2_t)(uintptr_t)s->fn_reg_bufs2;
-    int32_t rc;
-
-    c->reg_state |= 0x10u;
+    __atomic_fetch_or(&c->reg_state, 0x10u, __ATOMIC_RELAXED);
 
     if (set_idx == 0 && start_idx == 0 && num == 2 && bufs) {
         const uint64_t *b = (const uint64_t *)bufs;
+        uint32_t registration = FG_BUFFER_REGISTERED;
+        __atomic_fetch_and(&c->reg_state, ~FG_BUFFER_REGISTERED, __ATOMIC_ACQ_REL);
         __atomic_store_n(&c->vo_handle, handle, __ATOMIC_RELAXED);
         c->swap_bufs[0] = b[0];
         c->swap_bufs[1] = b[4]; /* sizeof(SceVideoOutBuffers) == 32 bytes */
@@ -607,10 +610,11 @@ int32_t fg_hook_reg_bufs2(int32_t handle, int32_t set_idx, int32_t start_idx,
                 c->swap_h = 1440u;
             }
         }
-        c->reg_state |= 1u;
+        __atomic_fetch_or(&c->reg_state, 1u, __ATOMIC_RELAXED);
 
-        if ((s->flags & 1u) && !c->fg_buf_va &&
-            s->fn_alloc_dmem && s->fn_map_dmem && s->fn_dmem_size) {
+        if (c->fg_buf_va) {
+            registration |= FG_BUFFER_REREGISTERED;
+        } else if ((s->flags & 1u) && s->fn_alloc_dmem && s->fn_map_dmem && s->fn_dmem_size) {
             int64_t phys = 0;
             void *va = 0;
             uint64_t dmem_sz = ((fn_dmem_size_t)(uintptr_t)s->fn_dmem_size)();
@@ -620,28 +624,34 @@ int32_t fg_hook_reg_bufs2(int32_t handle, int32_t set_idx, int32_t start_idx,
 
             c->fg_alloc_rc = alloc_dmem(0, (int64_t)dmem_sz, buf_sz, 0x200000ull, 3, &phys);
             if (c->fg_alloc_rc == 0) {
-                c->reg_state |= 2u;
+                __atomic_fetch_or(&c->reg_state, 2u, __ATOMIC_RELAXED);
                 /* prot 0x33 = CPU_RW | GPU_RW */
                 c->fg_map_rc = map_dmem(&va, buf_sz, 0x33, 0, phys, 0x200000ull);
                 if (c->fg_map_rc == 0 && va) {
-                    uint64_t bufs3[12];
-                    int i;
-                    c->reg_state |= 4u;
+                    __atomic_fetch_or(&c->reg_state, 4u, __ATOMIC_RELAXED);
                     c->fg_buf_phys = (uint64_t)phys;
                     c->fg_buf_va = (uint64_t)(uintptr_t)va;
-                    for (i = 0; i < 8; i++)
-                        bufs3[i] = b[i];
-                    bufs3[8] = (uint64_t)(uintptr_t)va;
-                    bufs3[9] = 0;
-                    bufs3[10] = 0;
-                    bufs3[11] = 0;
-                    rc = orig(handle, set_idx, start_idx, bufs3, 3, attr, category, option);
-                    c->fg_buf_rc = rc;
-                    if (rc >= 0) {
-                        c->reg_state |= 8u;
-                        return rc;
-                    }
                 }
+            }
+        }
+
+        /* A later game registration replaces the display buffer list. Keep
+         * buffer 2 in that list, reusing its existing allocation. */
+        if (c->fg_buf_va) {
+            uint64_t bufs3[12];
+            int32_t rc;
+            int i;
+            for (i = 0; i < 8; i++)
+                bufs3[i] = b[i];
+            bufs3[8] = c->fg_buf_va;
+            bufs3[9] = 0;
+            bufs3[10] = 0;
+            bufs3[11] = 0;
+            rc = orig(handle, set_idx, start_idx, bufs3, 3, attr, category, option);
+            c->fg_buf_rc = rc;
+            if (rc >= 0) {
+                __atomic_fetch_or(&c->reg_state, registration, __ATOMIC_RELEASE);
+                return rc;
             }
         }
     }
@@ -666,7 +676,9 @@ int32_t fg_hook_set_flip_rate(int32_t handle, int32_t rate) {
     const struct fg_rt_syms *s = fg_syms();
     struct fg_rt_ctx *c = fg_ctx();
     __atomic_store_n(&c->game_flip_rate, rate, __ATOMIC_RELAXED);
-    if ((s->flags & 4u) && __atomic_load_n(&c->pace_started, __ATOMIC_ACQUIRE) &&
+    if ((s->flags & 4u) &&
+        (__atomic_load_n(&c->reg_state, __ATOMIC_ACQUIRE) & FG_BUFFER_REGISTERED) &&
+        __atomic_load_n(&c->pace_started, __ATOMIC_ACQUIRE) &&
         c->pace_thr_rc == 0 && rate > 0)
         rate = 0; /* unlock VideoOut to 120 Hz / VRR so 80 Hz FG flips fit */
     return ((fn_set_flip_rate_t)(uintptr_t)s->fn_set_flip_rate)(handle, rate);
