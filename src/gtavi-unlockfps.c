@@ -48,7 +48,7 @@
 #include <ps5/mdbg.h>
 #endif
 
-#define TOOL_VERSION "1.31"
+#define TOOL_VERSION "1.32"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -1796,7 +1796,6 @@ static int install_fg_runtime(uint32_t pid, uint64_t base, int *frozen, int *alr
         }
     }
     memset(&zero_ctx, 0, sizeof(zero_ctx));
-    zero_ctx.cave_rva = cave_rva;
     proc_write(pid, base + FG_RT_CTX_RVA, (const uint8_t *)&zero_ctx, (uint32_t)sizeof(zero_ctx));
 
     if (proc_write(pid, cave_va, blob, (uint32_t)sizeof(blob)) ||
@@ -1922,8 +1921,8 @@ static void wait_and_dump_fg_runtime(uint32_t pid, uint64_t base) {
         if (!proc_read(pid, ctx.fg_buf_va + 0x01fe0180ull, (uint8_t *)vel_td, (uint32_t)sizeof(vel_td))) {
             uint32_t vw = vel_td[0] ? ((((vel_td[2] & 0xfffu) << 2) | ((vel_td[1] >> 30) & 3u)) + 1u) : 0u;
             uint32_t vh = vel_td[0] ? (((vel_td[2] >> 14) & 0x3fffu) + 1u) : 0u;
-            logmsg("OK", "fg_rt: T# vel @+0x01fe0180 (%ux%u): %08x %08x %08x %08x %08x %08x %08x %08x",
-                   vw, vh,
+            logmsg("OK", "fg_rt: T# vel @+0x01fe0180 (%ux%u) swap=%ux%u: %08x %08x %08x %08x %08x %08x %08x %08x",
+                   vw, vh, (unsigned)(ctx.swap_w ? ctx.swap_w : 3840u), (unsigned)(ctx.swap_h ? ctx.swap_h : 2160u),
                    vel_td[0], vel_td[1], vel_td[2], vel_td[3],
                    vel_td[4], vel_td[5], vel_td[6], vel_td[7]);
         }

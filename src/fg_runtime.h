@@ -94,6 +94,7 @@ struct fg_rt_ctx {
     uint32_t pace_started;     /* +0xf0: 1 once pacing thread spawned */
     uint32_t gpu_done_seq;     /* +0xf4: last observed GPU fence value */
     uint32_t saw_buf2;         /* +0xf8: count of FlipStatus polls with curBuf==2 */
-    uint32_t cave_rva;         /* +0xfc: actual .text cave RVA where fg_rt was placed */
+    uint16_t swap_w;           /* +0xfc: actual registered swapchain width from RegisterBuffers2 */
+    uint16_t swap_h;           /* +0xfe: actual registered swapchain height from RegisterBuffers2 */
 };
 _Static_assert(sizeof(struct fg_rt_ctx) == 256, "fg_rt_ctx must be 256 bytes");

@@ -363,10 +363,22 @@ static void submit_fg_job(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
         uint64_t desc_va = scratch_va + ((seq & 1u) ? 0x0600ull : 0x0500ull);
         volatile uint32_t *dt = (volatile uint32_t *)(uintptr_t)desc_va;
         const volatile uint32_t *vel_td = (const volatile uint32_t *)(uintptr_t)(scratch_va + 0x180ull);
-        uint32_t out_w = s->out_w ? s->out_w : 3840u;
-        uint32_t out_h = s->out_h ? s->out_h : 2160u;
+        uint32_t out_w = c->swap_w ? (uint32_t)c->swap_w : 3840u;
+        uint32_t out_h = c->swap_h ? (uint32_t)c->swap_h : 2160u;
+        uint32_t inv_w = 0x39888889u, inv_h = 0x39f2b9d6u;
+        uint32_t half_w = 0x44f00000u, half_h = 0x44870000u;
         uint32_t vel_w = 2112u, vel_h = 1188u, vel_ok = 0u;
         int j;
+
+        if (out_w == 2560u && out_h == 1440u) {
+            inv_w = 0x39cccccdu; inv_h = 0x3a360b61u;
+            half_w = 0x44a00000u; half_h = 0x44340000u;
+        } else if (out_w == 1920u && out_h == 1080u) {
+            inv_w = 0x3a088889u; inv_h = 0x3a72b9d6u;
+            half_w = 0x44700000u; half_h = 0x44070000u;
+        } else {
+            out_w = 3840u; out_h = 2160u;
+        }
 
         fill_swap_tsharp(dt + 0,  c->swap_bufs[curr_idx], out_w, out_h);
         fill_swap_tsharp(dt + 8,  c->swap_bufs[curr_idx ^ 1u], out_w, out_h);
@@ -393,10 +405,10 @@ static void submit_fg_job(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
         dt[38] = (out_w * 820u) / 3840u;
         dt[39] = (out_h * 1580u) / 2160u;
         /* +0xa0: IEEE-754 bits of 1/out_w, 1/out_h, 0.5*out_w, 0.5*out_h */
-        dt[40] = s->inv_out_w_bits ? s->inv_out_w_bits : 0x39888889u;
-        dt[41] = s->inv_out_h_bits ? s->inv_out_h_bits : 0x39f2b9d6u;
-        dt[42] = s->half_out_w_bits ? s->half_out_w_bits : 0x44f00000u;
-        dt[43] = s->half_out_h_bits ? s->half_out_h_bits : 0x44870000u;
+        dt[40] = inv_w;
+        dt[41] = inv_h;
+        dt[42] = half_w;
+        dt[43] = half_h;
         /* +0xb0: hud_br_x, hud_br_y (bottom-right HUD/phone popup), ret_x0, ret_y0 */
         dt[44] = (out_w * 3000u) / 3840u;
         dt[45] = (out_h * 1580u) / 2160u;
@@ -487,8 +499,11 @@ static void record_upscaler_frame(const struct fg_rt_syms *s, struct fg_rt_ctx *
         uint64_t wait_start = now;
         int i;
 
-        /* Wait briefly (up to 6 ms from entering upscaler) until real frame N-1 lands on HDMI.
-         * Timed from wait_start (not prev_exec) so GPU-bound dips below 40 FPS still wait cleanly. */
+        /* Wait until real frame N-1 lands on HDMI so last_real_buf points to N-1 (never stale N-2).
+         * 30->60 modes (rate 1/3) hold buf[2] for 16.68 ms so allow up to 14 ms (absorbed by
+         * pace_game_frame's 33.37 ms sleep); 40->80/VRR (rate 2) caps at 6 ms. */
+        int32_t flip_rate = __atomic_load_n(&c->game_flip_rate, __ATOMIC_RELAXED);
+        uint64_t wait_limit_us = (flip_rate == 1 || flip_rate == 3) ? 14000ull : 6000ull;
         for (;;) {
             for (i = 0; i < 16; i++) st[i] = 0;
             c->flip_st_rc = get_fst(c->vo_handle, st);
@@ -498,7 +513,7 @@ static void record_upscaler_frame(const struct fg_rt_syms *s, struct fg_rt_ctx *
             if ((cb_wait == 0 || cb_wait == 1) && st[1] > prev_flip_ts)
                 break;
             now = get_time();
-            if (now <= wait_start || (now - wait_start) >= 6000ull)
+            if (now <= wait_start || (now - wait_start) >= wait_limit_us)
                 break;
             do_usleep(400u);
         }
@@ -537,7 +552,13 @@ static void record_upscaler_frame(const struct fg_rt_syms *s, struct fg_rt_ctx *
                 }
             }
             if ((s->flags & 4u) && (c->reg_state & 8u)) {
-                submit_fg_job(s, c, now, cur_buf, (int64_t)st[3], base_real_ts);
+                /* Never dispatch FG on stale N-2 if N-1 hasn't landed on HDMI yet
+                 * (cur_buf == 2 or unchanged flip_ts would swap curr/prev backwards). */
+                if (!__atomic_load_n(&c->pace_started, __ATOMIC_RELAXED) || base_real_ts != 0ull) {
+                    submit_fg_job(s, c, now, cur_buf, (int64_t)st[3], base_real_ts);
+                } else {
+                    __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
+                }
             }
         }
     }
@@ -572,6 +593,20 @@ int32_t fg_hook_reg_bufs2(int32_t handle, int32_t set_idx, int32_t start_idx,
         __atomic_store_n(&c->vo_handle, handle, __ATOMIC_RELAXED);
         c->swap_bufs[0] = b[0];
         c->swap_bufs[1] = b[4]; /* sizeof(SceVideoOutBuffers) == 32 bytes */
+        /* Infer actual swapchain resolution from swap[0]/swap[1] stride (no attr deref):
+         * 4K = ~31.9 MB (0x01fe0000), 1440p = ~14.2 MB, 1080p = ~8.0 MB */
+        c->swap_w = 3840u;
+        c->swap_h = 2160u;
+        if (b[0] && b[4]) {
+            uint64_t diff = (b[4] > b[0]) ? (b[4] - b[0]) : (b[0] - b[4]);
+            if (diff >= 0x00400000ull && diff < 0x00c00000ull) {
+                c->swap_w = 1920u;
+                c->swap_h = 1080u;
+            } else if (diff >= 0x00c00000ull && diff < 0x01800000ull) {
+                c->swap_w = 2560u;
+                c->swap_h = 1440u;
+            }
+        }
         c->reg_state |= 1u;
 
         if ((s->flags & 1u) && !c->fg_buf_va &&
