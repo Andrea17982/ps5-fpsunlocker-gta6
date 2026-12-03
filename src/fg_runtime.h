@@ -23,6 +23,9 @@
 
 #define FG_CTX_MAGIC           0x47465647u /* 'GVFG' */
 
+#define FG_BUFFER_REGISTERED   0x08u
+#define FG_BUFFER_REREGISTERED 0x20u
+
 /* Immutable function-pointer & config table placed in RELRO padding (0xa3eda40,
  * untouched by crt0 .bss zeroing). */
 struct fg_rt_syms {
@@ -66,7 +69,7 @@ struct fg_rt_ctx {
     uint32_t buf_idx_mask;     /* +0x14 */
     uint64_t last_exec_us;     /* +0x18 */
     int32_t  vo_handle;        /* +0x20 */
-    uint32_t reg_state;        /* +0x24: bit0=seen,1=alloc,2=map,3=reg,4=enter */
+    uint32_t reg_state;        /* +0x24: bit0=seen,1=alloc,2=map,3=reg,4=enter,5=re-reg */
     int32_t  fg_alloc_rc;      /* +0x28: AllocateDirectMemory rc */
     int32_t  fg_map_rc;        /* +0x2c: MapDirectMemory rc */
     int32_t  fg_buf_rc;        /* +0x30: RegisterBuffers2 rc for buf[2] */
