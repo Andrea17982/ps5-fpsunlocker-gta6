@@ -1,0 +1,285 @@
+/* ps5_sys.c -- PS5 OS integration: logging, notifications, single-instance lock,
+ * process enumeration and target memory I/O. */
+#include "ps5_sys.h"
+#include "proc_io.h"
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef HOST_TEST
+#include <sys/sysctl.h>
+#include <sys/user.h>
+#include "ptwalk.h"
+#include <ps5/kernel.h>
+#include <ps5/klog.h>
+#include <ps5/mdbg.h>
+#endif
+
+#define PID_PATH     "/data/gtavi-unlockfps.pid"
+#define APP_INFO_LEN 0x100
+
+typedef struct notify_request {
+    char useless1[45];
+    char message[3075];
+} notify_request_t;
+
+#ifndef HOST_TEST
+int sceKernelSendNotificationRequest(int, notify_request_t *, size_t, int);
+int sceKernelGetAppInfo(pid_t pid, void *info);
+#endif
+
+static FILE *g_log;
+static struct timespec g_t0;
+static int g_lock = -1;
+
+void ps5_sys_init_clock(void) {
+    clock_gettime(CLOCK_MONOTONIC, &g_t0);
+}
+
+unsigned long elapsed_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (unsigned long)((long long)(t.tv_sec - g_t0.tv_sec) * 1000 +
+                           (t.tv_nsec - g_t0.tv_nsec) / 1000000);
+}
+
+void ps5_log_open(const char *log_dir, const char *log_path) {
+    mkdir(log_dir, 0777);
+    g_log = fopen(log_path, "w");
+}
+
+void ps5_sys_cleanup(void) {
+    if (g_lock >= 0) {
+        close(g_lock);
+        g_lock = -1;
+    }
+    if (g_log) {
+        fclose(g_log);
+        g_log = NULL;
+    }
+}
+
+void logmsg(const char *lvl, const char *fmt, ...) {
+    char msg[256];
+    unsigned long ms = elapsed_ms();
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    if (g_log) {
+        fprintf(g_log, "[%4lu.%03lu] %-4s %s\n", ms / 1000, ms % 1000, lvl, msg);
+        fflush(g_log);
+        fsync(fileno(g_log));
+    }
+#ifndef HOST_TEST
+    klog_printf("[vicetuner] %s %s\n", lvl, msg);
+#else
+    fprintf(stderr, "[vicetuner] %s %s\n", lvl, msg);
+#endif
+}
+
+static void send_notification(const char *prefix, const char *fmt, va_list ap) {
+    notify_request_t req;
+    memset(&req, 0, sizeof(req));
+    int plen = snprintf(req.message, sizeof(req.message), "%s", prefix);
+    if (plen > 0 && (size_t)plen < sizeof(req.message))
+        vsnprintf(req.message + plen, sizeof(req.message) - (size_t)plen, fmt, ap);
+    logmsg("NOTE", "%s", req.message);
+#ifndef HOST_TEST
+    sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+#endif
+}
+
+void notify(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    send_notification("ViceTuner: ", fmt, ap);
+    va_end(ap);
+}
+
+static void write_pid_file(void) {
+#ifndef HOST_TEST
+    FILE *f = fopen(PID_PATH, "w");
+    if (f) {
+        fprintf(f, "%ld\n", (long)getpid());
+        fclose(f);
+    }
+#endif
+}
+
+static void stop_old_instance(const char *proc_name, int sig) {
+#ifndef HOST_TEST
+    pid_t me = getpid();
+    FILE *f = fopen(PID_PATH, "r");
+    if (f) {
+        long p = 0;
+        if (fscanf(f, "%ld", &p) == 1 && p > 0 && (pid_t)p != me)
+            kill((pid_t)p, sig);
+        fclose(f);
+    }
+    {
+        int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+        size_t size = 0;
+        uint8_t *buf, *ptr;
+        if (!sysctl(mib, 4, NULL, &size, NULL, 0) && size > 0 && (buf = malloc(size))) {
+            if (!sysctl(mib, 4, buf, &size, NULL, 0)) {
+                for (ptr = buf; ptr < buf + size;) {
+                    struct kinfo_proc *ki = (struct kinfo_proc *)ptr;
+                    if (ki->ki_structsize <= 0)
+                        break;
+                    ptr += ki->ki_structsize;
+                    if (ki->ki_pid > 0 && ki->ki_pid != me &&
+                        (!strcmp(ki->ki_tdname, proc_name) || !strcmp(ki->ki_comm, proc_name)))
+                        kill(ki->ki_pid, sig);
+                }
+            }
+            free(buf);
+        }
+    }
+#else
+    (void)proc_name;
+    (void)sig;
+#endif
+}
+
+int lock_instance(const char *proc_name, uint16_t lock_port, int *replaced) {
+    struct sockaddr_in sa;
+    int attempt;
+
+    *replaced = 0;
+    g_lock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (g_lock < 0)
+        return 0;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(lock_port);
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (!bind(g_lock, (struct sockaddr *)&sa, sizeof(sa))) {
+        write_pid_file();
+        return 0;
+    }
+
+    /* Issue #50: replace an older running daemon so updated config takes effect */
+    stop_old_instance(proc_name, SIGTERM);
+    for (attempt = 0; attempt < 26; attempt++) {
+        if (attempt == 20)
+            stop_old_instance(proc_name, SIGKILL);
+        usleep(50000);
+        if (!bind(g_lock, (struct sockaddr *)&sa, sizeof(sa))) {
+            *replaced = 1;
+            write_pid_file();
+            return 0;
+        }
+    }
+
+    close(g_lock);
+    g_lock = -1;
+    return -1;
+}
+
+int proc_read(uint32_t pid, uint64_t addr, uint8_t *out, uint32_t len) {
+#ifndef HOST_TEST
+    return mdbg_copyout((pid_t)pid, (intptr_t)addr, out, len) ? -1 : 0;
+#else
+    (void)pid; (void)addr; (void)out; (void)len;
+    return -1;
+#endif
+}
+
+int proc_write(uint32_t pid, uint64_t addr, const uint8_t *data, uint32_t len) {
+#ifndef HOST_TEST
+    if ((kernel_get_fw_version() & 0xffff0000u) >= 0x08400000u) {
+        int rc = ptwalk_write(pid, addr, data, len);
+        if (rc == PTWALK_OK)
+            return 0;
+        logmsg("WARN", "DMAP write failed (rc %d), trying mdbg", rc);
+    }
+    return mdbg_copyin((pid_t)pid, data, (intptr_t)addr, len) ? -1 : 0;
+#else
+    (void)pid; (void)addr; (void)data; (void)len;
+    return -1;
+#endif
+}
+
+int eboot_base(uint32_t pid, uint64_t *base) {
+#ifndef HOST_TEST
+    uint32_t handle;
+    intptr_t b;
+    if (kernel_dynlib_handle((pid_t)pid, "eboot.bin", &handle))
+        return -1;
+    b = kernel_dynlib_mapbase_addr((pid_t)pid, handle);
+    if (b <= 0)
+        return -1;
+    *base = (uint64_t)b;
+    return 0;
+#else
+    (void)pid; (void)base;
+    return -1;
+#endif
+}
+
+#ifndef HOST_TEST
+static int find_titleid(const uint8_t *info, size_t len, char out[16]) {
+    size_t i, k;
+    for (i = 0; i + 9 <= len; i++) {
+        for (k = 0; k < 9; k++) {
+            uint8_t c = info[i + k];
+            if (k < 4 ? (c < 'A' || c > 'Z') : (c < '0' || c > '9'))
+                break;
+        }
+        if (k == 9 && (i + 9 == len || info[i + 9] < '0' || info[i + 9] > '9')) {
+            memcpy(out, info + i, 9);
+            out[9] = 0;
+            return 0;
+        }
+    }
+    snprintf(out, 16, "?");
+    return -1;
+}
+#endif
+
+int list_eboot_procs(struct eboot_proc out[MAX_EBOOTS], unsigned *count) {
+#ifndef HOST_TEST
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t size = 0;
+    uint8_t *buf, *p;
+    uint8_t info[APP_INFO_LEN];
+    *count = 0;
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) || !(buf = malloc(size)))
+        return -1;
+    if (sysctl(mib, 4, buf, &size, NULL, 0)) {
+        free(buf);
+        return -1;
+    }
+    for (p = buf; p < buf + size && *count < MAX_EBOOTS;) {
+        struct kinfo_proc *ki = (struct kinfo_proc *)p;
+        if (ki->ki_structsize <= 0)
+            break;
+        p += ki->ki_structsize;
+        if (strncmp(ki->ki_comm, "eboot.bin", 9) || ki->ki_pid <= 0)
+            continue;
+        memset(info, 0, sizeof(info));
+        if (sceKernelGetAppInfo(ki->ki_pid, info))
+            continue;
+        out[*count].pid = (uint32_t)ki->ki_pid;
+        find_titleid(info, sizeof(info), out[*count].titleid);
+        (*count)++;
+    }
+    free(buf);
+    return 0;
+#else
+    (void)out;
+    *count = 0;
+    return 0;
+#endif
+}

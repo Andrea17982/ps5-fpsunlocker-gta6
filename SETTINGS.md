@@ -1,6 +1,6 @@
-# Recommended Settings (`fps.txt`)
+# Recommended Settings (`config.txt` / Web UI)
 
-Copy any preset below into `/data/gtavi-unlockfps/fps.txt` over FTP (any omitted options are automatically filled with their defaults, so `close_fix=1` stays enabled — see **[SETUP.md](SETUP.md)** for the full list of options). If `daemon=1` is enabled, changes take effect automatically the next time you restart GTAVI (no need to reload the `.elf`).
+All presets below are available as **one-click buttons** in the **ViceTuner Web UI** (`http://<PS5-IP>:6160` → **Performance** tab), or you can copy any preset into `/data/vicetuner/config.txt` over FTP *(legacy `/data/gtavi-unlockfps/fps.txt` configs are migrated automatically on first run; see **[SETUP.md](SETUP.md)** for the full option list)*. ViceTuner stays resident in the background, so changes take effect automatically the next time you restart GTAVI without resending the payload.
 
 > **Memory limit for high `res_pct`:** With default settings, going above **`67%`** on base PS5 Fat/Slim or **`66%`** on PS5 Pro will crash the game on startup due to its built-in memory limit (even with `output_res=1440` or `1080`). To go higher (e.g. `70`–`100`), enable **`pro_highres=1`** (PS5 Pro, 4K output — see preset 4) or **`base_highres=1`** *(experimental, base PS5)* and load the payload **before** starting the game.
 
@@ -8,10 +8,11 @@ Copy any preset below into `/data/gtavi-unlockfps/fps.txt` over FTP (any omitted
 
 ## PS5 Fat / Slim
 
-### 1. Smooth 60 FPS via Frame Generation (`30 → 60 FPS`) *(Recommended)*
+### 1. Smooth 80 FPS via Frame Generation (`40 → 80 FPS`, 120 Hz VRR) *(Best FG)*
 ```ini
-fps=30
-res_pct=55
+fps=40
+res_pct=50
+lod_scale=80
 refresh_hz=auto
 output_res=0
 motion_blur=0
@@ -19,32 +20,44 @@ low_shadows=1
 low_reflections=1
 low_volumetric=1
 fg=1
-daemon=1
 ```
-* **Most stable 60 FPS experience on base PS5:** locks the game to a rock-solid **`30 FPS`** base at **`2112×1188` → `TAA2U` 4K** and doubles output to **`60 FPS`** natively on the PS5 GPU (`fg=1`).
-* `refresh_hz=auto` enables **120 Hz output** when supported by your TV (lower input lag and cleaner FG pacing than 60 Hz; automatically falls back to 60 Hz on 60 Hz displays).
-* Light visual cuts (`low_shadows=1`, `low_reflections=1`, `low_volumetric=1`) keep GPU headroom free so dense city scenes don't drop below 30 FPS or starve the FG shader.
+* **Best FrameGen experience on base PS5 (120 Hz VRR):** locks a rock-solid **`40.00 FPS`** base (`25.0 ms`) at **`1920×1080` → `TAA2U` 4K** and doubles output to **`80 FPS`**. Shorter motion vectors than 30 FPS give noticeably less ghosting, cleaner textures, and lower input latency.
+* Light visual cuts (`low_shadows=1`, `low_reflections=1`, `low_volumetric=1`, `lod_scale=80`) keep GPU headroom free so dense city scenes don't drop below 40 FPS or starve the FG shader.
 
-### 2. Locked 40 FPS on 120 Hz Displays *(Recommended — Native, No FG)*
+### 2. Smooth 60 FPS via Frame Generation (`30 → 60 FPS`, 60 Hz TVs)
+```ini
+fps=30
+res_pct=50
+lod_scale=80
+refresh_hz=auto
+output_res=0
+motion_blur=0
+low_shadows=1
+low_reflections=1
+low_volumetric=1
+fg=1
+```
+* **For 60 Hz displays without 120 Hz/VRR:** locks **`30 FPS`** base (`33.3 ms`) at **`1920×1080` → `TAA2U` 4K** and doubles to **`60 FPS`** (`fg=1`).
+* *Note:* Because 30 FPS base frames have longer motion vectors than 40 FPS, expect more visible ghosting or texture tearing during fast camera pans compared to `40 → 80` above. If you have a 120 Hz VRR display, prefer preset #1 (`40 → 80`).
+
+### 3. Locked 40 FPS on 120 Hz Displays *(Recommended — Native, No FG)*
 ```ini
 fps=40
 res_pct=55
 refresh_hz=auto
 output_res=0
 motion_blur=0
-daemon=1
 ```
 * **Built-in 120 Hz output** — no external `ps-patch-system` needed (enable **120 Hz Output → Automatic** in PS5 Settings, remove any old `ps-patch-system` 120 Hz patch, and load the payload **before** starting GTAVI; automatically falls back to 60 Hz on 60 Hz TVs).
 * Locks hardware V-Sync to an even **`40.00 FPS`** (`120 / 3`) at **`2112×1188` → `TAA2U` 4K** with native responsiveness and zero Frame Generation artifacts. Use `res_pct=50` (or add `low_shadows=1` / `low_volumetric=1`) for extra headroom in dense city scenes.
 
-### 3. Unlocked 60 FPS (4K VRR 48–60 Hz)
+### 4. Unlocked 60 FPS (4K VRR 48–60 Hz)
 ```ini
 fps=60
 res_pct=50
 refresh_hz=60
 output_res=0
 motion_blur=0
-daemon=1
 ```
 * Renders internally at **`1920×1080`** and upscales to 4K via `TAA2U` (~44–55+ FPS, best paired with PS5 VRR 48–60 Hz).
 * Add `low_shadows=2`, `low_volumetric=1`, or `lod_scale=80` to keep lows inside the 48+ Hz VRR window.
@@ -53,17 +66,16 @@ daemon=1
 
 ## PS5 Pro
 
-### 1. Smooth 60 FPS via Frame Generation (`30 → 60 FPS`, PSSR) *(Recommended)*
+### 1. Smooth 80 FPS via Frame Generation (`40 → 80 FPS`, PSSR, 120 Hz VRR) *(Best FG)*
 ```ini
-fps=30
+fps=40
 res_pct=60
 refresh_hz=auto
 output_res=0
 motion_blur=0
 fg=1
-daemon=1
 ```
-* Locks a rock-solid **`30 FPS`** base at **`2304×1296` → PSSR 4K** and doubles output to **`60 FPS`** natively on the GPU (`fg=1`), using 120 Hz output when available for lower latency.
+* Locks a rock-solid **`40.00 FPS`** base at **`2304×1296` → PSSR 4K** and doubles output to **`80 FPS`** natively on the GPU (`fg=1`) — cleanest FrameGen quality and lowest latency. On **60 Hz TVs**, set `fps=30` (`30 → 60`, though expect more edge artifacts than `40 → 80`).
 
 ### 2. Locked 40 FPS on 120 Hz Displays *(Recommended — Native, No FG)*
 ```ini
@@ -72,7 +84,6 @@ res_pct=60
 refresh_hz=auto
 output_res=0
 motion_blur=0
-daemon=1
 ```
 * **Built-in 120 Hz output** (`refresh_hz=auto`, load payload **before** starting GTAVI). Locks hardware V-Sync to an even **`40.00 FPS`** (`120 / 3`) at **`2304×1296` → PSSR 4K**.
 
@@ -83,7 +94,6 @@ res_pct=55
 refresh_hz=60
 output_res=0
 pro_rt_half=0
-daemon=1
 ```
 * Renders internally at **`2112×1188`** and upscales to 4K via native **PSSR** (~50–60 FPS).
 * For maximum native FPS (~55–60 FPS inside VRR), set `res_pct=50` and `pro_rt_half=1` (lowers RT reflections to half-res while keeping PSSR and intact ocean water).
@@ -95,7 +105,6 @@ res_pct=80
 refresh_hz=auto
 output_res=0
 pro_rt_half=0
-daemon=0
 pro_highres=1
 ```
 * **`3072×1728` → PSSR 4K** with full-res RT. `fps=40` uses built-in 120 Hz on 120 Hz displays; on 60 Hz TVs use `fps=30`, `refresh_hz=60`.
@@ -107,9 +116,9 @@ pro_highres=1
 ## 120 Hz, Frame Generation & VRR Note
 
 * **Built-in 120 Hz (`refresh_hz=auto`, default):** No external `ps-patch-system` is required (remove any previous `ps-patch-system` 120 Hz patch for GTAVI to avoid conflicts). Make sure **120 Hz Output → Automatic** is enabled in PS5 Settings and load the payload **before** starting GTAVI. On 60 Hz displays, `refresh_hz=auto` automatically falls back to 60 Hz without applying 120 Hz dividers.
-* **Frame Generation (`fg=1`) + 120 Hz:** Using `fps=30` + `fg=1` with `refresh_hz=auto` on a 120 Hz display cuts scanout latency (~8 ms faster than 60 Hz) and gives the FG pacer clean 8.33 ms VBlank intervals.
+* **Frame Generation (`fg=1`) + 120 Hz & SDR:** Using `fps=40` (or `30`) + `fg=1` with `refresh_hz=auto` on a 120 Hz display cuts scanout latency (~8 ms faster than 60 Hz) and gives the FG pacer clean 8.33 ms VBlank intervals. **HDR OFF (SDR) is currently preferred for FrameGen** for the cleanest edges and least ghosting.
 * **Locked 40 FPS (`fps=40`, `refresh_hz=auto`) does not require VRR:** On a 120 Hz signal, GTAVI uses a hardware `120 / 3` divider (`25.0 ms` per frame — identical to official PS5 40 FPS Fidelity modes).
-* **PS5 VRR range is `48–120 Hz`** *(GTAVI does not have native LFC below 48 FPS)*: For unlocked `fps=60` without FG, tune settings to stay above **48 FPS** (`res_pct=50` + optional `low_shadows`, `low_volumetric`, `lod_scale`, or `pro_rt_half=1` on PS5 Pro).
+* **PS5 VRR range is `48–120 Hz` (built-in VRR LFC via `fg=2`):** GTAVI has no native LFC below 48 FPS, so ViceTuner includes **`fg=2` (VRR LFC)** — clean frame doubling (`buf[2] = curr`, zero FG artifacts) that automatically activates below 48 FPS on 120 Hz VRR displays (`refresh_hz=auto`, `fps=60`, `fg=2`), keeping VRR smooth down to ~25–47 FPS. Without `fg=2`, tune settings (`res_pct=50` + optional `low_shadows`, `low_volumetric`, `lod_scale`, `drs=60`, or `pro_rt_half=1` on PS5 Pro) to stay above **48 FPS**.
 
 ---
 
@@ -119,7 +128,8 @@ FPS varies heavily by location (indoors / beach vs dense city driving). Typical 
 
 | Console | Settings Summary | Typical FPS | Notes |
 | --- | --- | --- | --- |
-| **PS5 Fat / Slim** | `fps=30`, `res_pct=55`, `shad=1, refl=1, vol=1`, `fg=1` | **Locked 60 (FG)** | Most stable 60 FPS on base PS5 (`refresh_hz=auto` recommended). |
+| **PS5 Fat / Slim** | `fps=30`, `res_pct=50`, `lod=80`, `shad=1, refl=1, vol=1`, `fg=1` | **Locked 60 (FG)** | Most stable 60 FPS on base PS5 (`refresh_hz=auto` recommended). |
+| **PS5 Fat / Slim** | `fps=40`, `res_pct=50`, `lod=80`, `shad=1, refl=1, vol=1`, `fg=1` | **Locked 80 (FG)** | Best FG feel on 120 Hz VRR displays (shorter vectors & lower lag). |
 | **PS5 Fat / Slim** | `fps=40`, `res_pct=50`–`55`, `refresh_hz=auto` | **Locked 40** | Built-in 120 Hz, native responsiveness without FG. |
 | **PS5 Fat / Slim** | `fps=60`, `res_pct=50`, `output_res=0` | **~44–55+** | Unlocked VRR mode; add `low_shadows=2`, `low_volumetric=1`, `lod_scale=80` for higher lows. |
 | **PS5 Pro** | `fps=30`, `res_pct=60`, `fg=1`, `refresh_hz=auto` | **Locked 60 (FG)** | High-res PSSR 4K doubled to 60 FPS. |

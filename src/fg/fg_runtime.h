@@ -2,6 +2,7 @@
  * position-independent Frame Generation C runtime (fg_runtime.c). */
 #pragma once
 #include <stdint.h>
+#include "offsets.h"
 
 /* Fixed entry-table offsets inside FG_RUNTIME_BLOB (8-byte aligned tail jumps): */
 #define FG_ENTRY_REG_BUFS2     0x00u
@@ -10,21 +11,37 @@
 #define FG_ENTRY_PSSR_EXEC     0x18u
 #define FG_ENTRY_SET_FLIP_RATE 0x20u
 
-/* Relocatable .text cave range (tail of PT_LOAD[0], 0x8f692dc..0x8f6c000).
- * FG_RT_CAVE_MAGIC is embedded as a 32-bit immediate in fg_runtime.c and patched
- * by gtavi-unlockfps.c to the dynamically discovered clean cave RVA (XOM-safe). */
-#define FG_RT_CAVE_MIN_RVA     0x08f69300u
-#define FG_RT_CAVE_END_RVA     0x08f6c000u
+/* FG_RT_CAVE_MAGIC is embedded as a 32-bit immediate in fg_runtime.c and patched
+ * by gtavi-unlockfps.c to the dynamically discovered clean cave RVA (XOM-safe).
+ * All fixed eboot.bin RVAs live in offsets.h. */
 #define FG_RT_CAVE_MAGIC       0x7a5c9600u
 
-/* Fixed RVAs in eboot.bin (RELRO padding + .bss): */
-#define FG_RT_SYMS_RVA         0x0a3eda40u
-#define FG_RT_CTX_RVA          0x0dc86900u
+/* Layout of the 32 MB FrameGen buffer (c->fg_buf_va):
+ *   +0x00000000..+0x01fdffff : 4K R10G10B10A2_UNORM generated frame (buf[2])
+ *   +0x01fe0000..+0x01ffffff : 128 KB scratchpad (fence, T# descriptors, shader, CB ring) */
+#define FG_SCRATCH_OFF         0x01fe0000ull
+#define FG_FENCE_OFF           0x0100ull   /* GPU release_mem fence dword */
+#define FG_LAST_SKIPS_OFF      0x0104ull   /* 60 Hz VBlank phase-nudge counter */
+#define FG_VEL_TD_OFF          0x0180ull   /* 32-byte RG16F velocity T# descriptor */
+#define FG_DEP_TD_OFF          0x01a0ull   /* 32-byte R32F depth T# descriptor */
+#define FG_DESC0_OFF           0x0500ull   /* 256-byte descriptor table slot 0 */
+#define FG_DESC1_OFF           0x0600ull   /* 256-byte descriptor table slot 1 */
+#define FG_SHADER_OFF          0x0800ull   /* 256-byte aligned gfx1013 compute ISA */
+#define FG_CB0_OFF             0x1000ull   /* 4 KB PM4 command buffer slot 0 */
+#define FG_CB1_OFF             0x2000ull   /* 4 KB PM4 command buffer slot 1 */
+
+struct fg_rt_ctrl {
+    uint32_t fg_paused;        /* +0x00: 0 = active, 1 = paused live (no restart) */
+    uint32_t fg_lfc;           /* +0x04: 0 = FrameGen warp, 1 = VRR LFC (clean frame double) */
+    uint32_t reserved[2];      /* +0x08..+0x0f */
+};
+_Static_assert(sizeof(struct fg_rt_ctrl) == 16, "fg_rt_ctrl must be 16 bytes");
 
 #define FG_CTX_MAGIC           0x47465647u /* 'GVFG' */
 
 #define FG_BUFFER_REGISTERED   0x08u
 #define FG_BUFFER_REREGISTERED 0x20u
+#define FG_BUFFER_SDR          0x40u /* 8-bit SDR swapchain (8_8_8_8_UNORM vs 10-bit HDR) */
 
 /* Immutable function-pointer & config table placed in RELRO padding (0xa3eda40,
  * untouched by crt0 .bss zeroing). */
@@ -52,11 +69,11 @@ struct fg_rt_syms {
     uint32_t inv_out_h_bits;   /* +0x8c: IEEE-754 bits of 1.0f / out_h */
     uint32_t half_out_w_bits;  /* +0x90: IEEE-754 bits of 0.5f * out_w */
     uint32_t half_out_h_bits;  /* +0x94: IEEE-754 bits of 0.5f * out_h */
-    uint32_t shader_size;      /* +0x98: PS5 Oberon gfx1013 shader size (<= 1024) */
+    uint32_t shader_size;      /* +0x98: PS5 Oberon gfx1013 shader size (<= 2048) */
     uint32_t reserved;         /* +0x9c */
-    uint8_t  shader_code[1024];/* +0xa0..+0x49f: PS5 Oberon gfx1013 ISA binary */
+    uint8_t  shader_code[2048];/* +0xa0..+0x89f: PS5 Oberon gfx1013 ISA binary */
 };
-_Static_assert(sizeof(struct fg_rt_syms) == 1184, "fg_rt_syms must be 1184 bytes");
+_Static_assert(sizeof(struct fg_rt_syms) == 2208, "fg_rt_syms must be 2208 bytes");
 
 /* Writable live telemetry & cross-thread state stored in eboot .bss (0xdc86900,
  * 256 bytes). Safe to be zero-initialized by crt0 on boot. */

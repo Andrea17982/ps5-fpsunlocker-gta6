@@ -1,13 +1,13 @@
 {
-  "name": "GTA VI FPS Unlocker (PS5)",
-  "icons_url": "icons.json?v=2",
+  "name": "ViceTuner",
+  "icons_url": "icons.json?v=3",
   "payloads": [
     {
       "id": "gtavi-unlockfps",
-      "name": "GTA VI FPS Unlocker",
+      "name": "ViceTuner",
       "filename": "GTAVI UnlockFPS_v1.32.elf",
       "url": "https://github.com/HSgod/ps5-fpsunlocker-gta6/releases/download/v1.32/GTAVI.UnlockFPS_v1.32.elf",
-      "description": "Unlocks the 30 FPS cap, fixes delta-time speed, and adds customizable TAA2U/PSSR scaling, 120 Hz flip-rate support, and background daemon mode for GTA VI on PS5 & PS5 Pro.",
+      "description": "All-in-one GTA VI live runtime tuner for PS5 & PS5 Pro: FPS Unlocker, Native GPU Frame Generation & VRR LFC, 120 Hz, PS5 ReShade, Camera FOV & Ultrawide, Anti-Downgrade, DRS and Dynamic Weather",
       "version": "v1.32",
       "last_update": "2026-12-02",
       "category": "Game Patches",

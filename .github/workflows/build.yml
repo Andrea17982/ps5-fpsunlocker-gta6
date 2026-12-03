@@ -28,7 +28,10 @@ jobs:
 
       - name: Run host unit tests
         run: |
-          clang-18 -DHOST_TEST -Wall -Wextra -Werror -Os src/test_resolution.c -o /tmp/test_resolution
+          clang-18 -DHOST_TEST -Wall -Wextra -Werror -Os -Isrc -Isrc/core -Isrc/fg -Isrc/vt \
+            src/tests/test_resolution.c src/core/ps5_sys.c src/vt/vt_config.c \
+            src/vt/vt_timecycle.c src/vt/vt_camera.c src/vt/vt_antidowngrade.c \
+            -o /tmp/test_resolution
           /tmp/test_resolution
 
       - name: Build ELF payload
@@ -42,7 +45,7 @@ jobs:
       - name: Upload ELF artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GTAVI-UnlockFPS-Payload
+          name: ViceTuner-Payload
           path: src/*.elf
 
       - name: Publish raw ELF to GitHub Release
@@ -65,10 +68,10 @@ jobs:
             for asset in $(gh release view "$TAG" --json assets -q '.assets[].name'); do
               gh release delete-asset "$TAG" "$asset" --yes || true
             done
-            gh release edit "$TAG" --title "GTAVI Unlock FPS ${TAG}" --notes "$NOTES" $REL_FLAG
+            gh release edit "$TAG" --title "ViceTuner ${TAG}" --notes "$NOTES" $REL_FLAG
             gh release upload "$TAG" src/*.elf --clobber
           else
-            gh release create "$TAG" src/*.elf --title "GTAVI Unlock FPS ${TAG}" --notes "$NOTES" $REL_FLAG
+            gh release create "$TAG" src/*.elf --title "ViceTuner ${TAG}" --notes "$NOTES" $REL_FLAG
           fi
 
           if [ "$REL_FLAG" = "--latest" ]; then

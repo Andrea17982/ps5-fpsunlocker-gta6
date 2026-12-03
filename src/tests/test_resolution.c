@@ -2,10 +2,14 @@
 #define main unlock_main
 #include "gtavi-unlockfps.c"
 #undef main
+#include "vt_config.h"
+#include "vt_timecycle.h"
+#include "vt_camera.h"
+#include "vt_antidowngrade.h"
 #include <assert.h>
 
 static void run(uint32_t pct, uint32_t highres, uint32_t out) {
-    g_res_pct = pct; g_pro_highres = highres; g_output_res = out;
+    g_cfg.res_pct = pct; g_cfg.pro_highres = highres; g_cfg.output_res = out;
     compute_resolution();
     printf("res_pct=%u highres=%u out=%u -> %ux%u scale %.6f heap %u pages\n",
            pct, highres, out, g_res_w, g_res_h, (double)g_scale, g_heap_pages);
@@ -41,7 +45,7 @@ int main(void) {
         uint32_t outs[3] = { 0, 1440, 1080 };
         int i;
         for (i = 0; i < 3; i++) {
-            g_res_pct = pct; g_pro_highres = 0; g_output_res = outs[i];
+            g_cfg.res_pct = pct; g_cfg.pro_highres = 0; g_cfg.output_res = outs[i];
             compute_resolution();
             assert((g_res_w & 3u) == 0 && (g_res_h & 3u) == 0);
         }
@@ -49,16 +53,18 @@ int main(void) {
     {
         int32_t d = 0;
         uint32_t hz = 999u;
+        uint8_t built[sizeof(FORCE120_CAVE)];
         assert(sizeof(FORCE120_CAVE) == 111u);
         assert(NEW_ARRAY_END_RVA <= FORCE120_STATUS_RVA);
-        assert(FORCE120_CAVE[7] == 0x4c && FORCE120_CAVE[8] == 0x8d && FORCE120_CAVE[9] == 0x25);
-        memcpy(&d, &FORCE120_CAVE[10], 4);
+        build_force120_cave(built, FORCE120_CAVE_RVA);
+        assert(built[7] == 0x4c && built[8] == 0x8d && built[9] == 0x25);
+        memcpy(&d, &built[10], 4);
         assert((uint32_t)(FORCE120_CAVE_RVA + 14u + (uint32_t)d) == FORCE120_SYM_RVA);
-        memcpy(&d, &FORCE120_CAVE[0x48], 4);
+        memcpy(&d, &built[0x48], 4);
         assert((uint32_t)(FORCE120_CAVE_RVA + 0x50u + (uint32_t)d) == FORCE120_STATUS_RVA);
-        memcpy(&d, &FORCE120_CAVE[0x54], 4);
+        memcpy(&d, &built[0x54], 4);
         assert((uint32_t)(FORCE120_CAVE_RVA + 0x59u + (uint32_t)d) == FORCE120_STATUS_RVA);
-        memcpy(&d, &FORCE120_CAVE[0x5d], 4);
+        memcpy(&d, &built[0x5d], 4);
         assert((uint32_t)(FORCE120_CAVE_RVA + 0x65u + (uint32_t)d) == FORCE120_STATUS_RVA);
         assert(0x18 + (int8_t)FORCE120_CAVE[0x17] == 0x65);
         assert(0x2f + (int8_t)FORCE120_CAVE[0x2e] == 0x52);
@@ -83,11 +89,85 @@ int main(void) {
         assert(parse_refresh_hz("60", &hz) == 0 && hz == REFRESH_HZ_60);
         assert(parse_refresh_hz("120", &hz) == 0 && hz == REFRESH_HZ_120);
         assert(parse_refresh_hz("90", &hz) == -1);
-        assert(sizeof(struct fg_rt_syms) == 1184u);
+        assert(sizeof(struct fg_rt_syms) == 2208u);
         assert(sizeof(struct fg_rt_ctx) == 256u);
         assert(NEW_ARRAY_END_RVA <= FG_RT_CTX_RVA);
         assert(FG_RT_CTX_RVA + sizeof(struct fg_rt_ctx) <= 0xdc87000u);
     }
-    puts("all resolution & 120Hz checks passed");
+
+    /* ViceTuner unit tests: vt_config, vt_timecycle, vt_camera */
+    {
+        struct vt_config cfg, cfg2;
+        char json[1024];
+        const char *tmp_cfg = "/tmp/vt_test_config.txt";
+        vt_config_defaults(&cfg);
+        assert(cfg.fps == 60u && cfg.fg == 0u && cfg.web_port == 6160u);
+        assert(vt_config_set_kv(&cfg, "fps", "30") == 0 && cfg.fps == 30u);
+        assert(vt_config_set_kv(&cfg, "fps", "999") == 0 && cfg.fps == 120u);
+        assert(vt_config_set_kv(&cfg, "refresh_hz", "auto") == 0 && cfg.refresh_hz == 0u);
+        assert(vt_config_set_kv(&cfg, "refresh_hz", "120") == 0 && cfg.refresh_hz == 120u);
+        assert(vt_config_set_kv(&cfg, "drs", "75") == 0 && cfg.drs == 0u);
+        assert(vt_config_set_kv(&cfg, "drs", "40") == 0 && cfg.drs == 40u);
+        assert(vt_config_set_kv(&cfg, "preset", "15") == 0 && cfg.preset == 15u);
+        assert(vt_config_set_kv(&cfg, "preset", "99") == 0 && cfg.preset == 0u);
+        assert(vt_config_set_kv(&cfg, "fg", "2") == 0 && cfg.fg == 2u);
+        assert(vt_config_set_kv(&cfg, "fg", "1") == 0 && cfg.fg == 1u);
+        assert(vt_config_set_kv(&cfg, "daemon", "1") == 0);
+        assert(vt_config_set_kv(&cfg, "fg_mode", "1") == 0);
+        assert(vt_config_set_kv(&cfg, "unknown_key", "1") == -1);
+        assert(vt_config_save(&cfg, tmp_cfg) == 0);
+        vt_config_defaults(&cfg2);
+        assert(vt_config_load(&cfg2, tmp_cfg) == 0);
+        assert(cfg2.fps == cfg.fps && cfg2.refresh_hz == cfg.refresh_hz &&
+               cfg2.drs == cfg.drs && cfg2.fg == cfg.fg);
+        remove(tmp_cfg);
+        int jlen = vt_config_to_json(&cfg, json, sizeof(json));
+        assert(jlen > 20 && jlen < (int)sizeof(json));
+        assert(strstr(json, "\"drs\":40") != NULL);
+
+        struct vt_sliders sl;
+        struct vt_shm shm;
+        uint32_t p;
+        for (p = 0; p < VT_PRESET_COUNT; p++) {
+            assert(vt_preset_name(p) != NULL && vt_preset_name(p)[0] != '\0');
+            vt_sliders_from_preset(&sl, p);
+            vt_build_shm(&shm, p, &sl, 1.0f);
+            assert(shm.count <= VT_TC_MAX_ENTRIES);
+        }
+        sl.saturation = 99.0f;
+        sl.exposure = -99.0f;
+        vt_sliders_clamp(&sl);
+        assert(sl.saturation <= 2.5f && sl.exposure >= -3.0f);
+
+        struct vt_camera_cfg cam;
+        struct vt_camera_shm cshm;
+        vt_camera_defaults(&cam);
+        assert(cam.fov_scale == 1.0f && cam.aspect_mode == 0u);
+        cam.fov_scale = 5.0f;
+        cam.aspect_mode = 99u;
+        vt_camera_clamp(&cam);
+        assert(cam.fov_scale <= 1.50f && cam.aspect_mode == 0u);
+        cam.aspect_mode = 1u; /* 21:9 */
+        vt_camera_build_shm(&cshm, &cam);
+        assert(cshm.fov_scale <= 1.41f && cshm.aspect_scale > 1.30f && cshm.aspect_scale < 1.35f);
+
+        /* Verify all 41 reversible Anti-Downgrade patch sites */
+        const struct vt_patch_site *groups[3] = {
+            VT_SKY_FIX_SITES, VT_LOD_LOCK_SITES, VT_QUALITY_LOCK_SITES
+        };
+        const size_t counts[3] = {
+            VT_SKY_FIX_COUNT, VT_LOD_LOCK_COUNT, VT_QUALITY_LOCK_COUNT
+        };
+        int g;
+        for (g = 0; g < 3; g++) {
+            size_t idx;
+            for (idx = 0; idx < counts[g]; idx++) {
+                const struct vt_patch_site *s = &groups[g][idx];
+                assert(s->rva > 0u && s->len >= 7u && s->len <= 10u);
+                assert(memcmp(s->orig, s->patched, s->len) != 0);
+            }
+        }
+    }
+    puts("all resolution, 120Hz & ViceTuner checks passed");
     return 0;
 }

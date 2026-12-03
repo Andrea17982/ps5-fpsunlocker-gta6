@@ -1,10 +1,10 @@
-# Configuration Guide (`fps.txt`)
+# ViceTuner Configuration Guide (`config.txt`)
 
-On first run, the payload creates `/data/gtavi-unlockfps/fps.txt` with default settings (legacy `fg_probe=` entries are automatically migrated to `fg=`). Edit `fps.txt` anytime over FTP without rebuilding; out-of-range values are logged and fall back to defaults.
+On first run, ViceTuner creates `/data/vicetuner/config.txt` with default settings *(existing `/data/gtavi-unlockfps/fps.txt` configs and legacy `fg_probe=` keys are migrated automatically)*. You can edit settings live via the **Web UI (`http://<PS5-IP>:6160`)** or over FTP without rebuilding; out-of-range values are clamped to safe defaults.
 
-> **Not sure what to pick?** See `SETTINGS.md` for ready-to-use presets for **PS5 Fat/Slim** & **PS5 Pro** and how to combine `output_res` with `res_pct`.
+> **Not sure what to pick?** Use the **one-click presets** in the Web UI (**Performance** tab) or see **[SETTINGS.md](SETTINGS.md)** for ready-to-use **PS5 Fat/Slim** & **PS5 Pro** presets.
 
-## Default `fps.txt`
+## Default `config.txt`
 
 ```ini
 fps=60
@@ -21,24 +21,25 @@ low_volumetric=0
 lod_scale=0
 low_bvh=0
 base_highres=0
-fg=0
 close_fix=1
 weather_fix=0
-daemon=0
+fg=0
+preset=0
+drs=0
 ```
 
 ---
 
-## 1. Framerate & Display
+## 1. Framerate, Display & Frame Generation
 
 | Option | Values | Default | What it does |
 | --- | --- | --- | --- |
-| **`fps`** | `30`–`120` | `60` | Target framerate cap. On a **60 Hz** TV: `30` locks to 30 FPS, `60` unlocks up to 60 FPS. On a **120 Hz** TV (`refresh_hz=auto` or `120`), you can also lock to `40` FPS or go above 60. |
+| **`fps`** | `30` / `40` / `60` | `60` | Target framerate cap (`[LIVE]` in Web UI). On a **60 Hz** TV: `30` locks to 30 FPS (or `30 -> 60` with `fg=1`), `60` unlocks up to 60 FPS. On a **120 Hz** TV (`refresh_hz=auto`/`120`), `40` locks to an even 40.00 FPS (`120 / 3`). |
 | **`res_pct`** | `0`, or `25`–`100` | `50` | Internal rendering resolution (% of output). `50` = 1080p at 4K output (default), `0` = game stock. |
-| **`refresh_hz`** | `auto` / `60` / `120` | `auto` | Built-in HDMI 120 Hz negotiation (no `ps-patch-system` needed; remove any old `ps-patch-system` 120 Hz patch). **`auto`** and **`120`** enable 120 Hz when supported and fall back to 60 Hz on 60 Hz TVs (load payload **before** launching GTAVI); **`60`** keeps stock 60 Hz. |
+| **`refresh_hz`** | `auto` / `60` / `120` | `auto` | Built-in HDMI 120 Hz negotiation (no `ps-patch-system` needed). **`auto`** and **`120`** enable 120 Hz when supported and fall back to 60 Hz on 60 Hz TVs (load payload **before** launching GTAVI); **`60`** keeps stock 60 Hz. |
 | **`output_res`** | `0` / `1440` / `1080` | `0` | *(Experimental)* Changes output resolution (`0` = 4K, `1440` = 1440p, `1080` = 1080p) instead of upscaling to 4K. |
-| **`motion_blur`** | `0` / `1` | `1` | `1` = stock; `0` = disables motion blur for sharper motion (recommended with `fg=1` or `res_pct=50`). |
-| **`fg`** | `0` / `1` | `0` | *(Experimental)* `1` = native PS5 GPU Frame Generation (**30 -> 60 FPS** or **40 -> 80 FPS**; supports `4K` / `1440p` / `1080p` `output_res` and dynamic `.text` cave placement); `0` = off. |
+| **`motion_blur`** | `0` / `1` | `1` | `[LIVE]` `1` = stock; `0` = disables motion blur for sharper motion (recommended with `fg=1` or `res_pct=50`). |
+| **`fg`** | `0` / `1` / `2` | `0` | *(Experimental)* `1` = native PS5 GPU **Frame Generation** (~32 MB RAM, auto HDR & SDR; **HDR OFF / SDR preferred**): use **`fps=40` (`40 -> 80`) on 120 Hz VRR** for cleanest quality and lowest lag, or **`fps=30` (`30 -> 60`) on 60 Hz TVs** (more edge artifacts during fast pans than `40 -> 80`). `2` = **VRR LFC** (zero-artifact frame doubling whenever unlocked `fps=60` dips below PS5's 48 Hz VRR floor on 120 Hz VRR displays). Must be `1` or `2` at boot to register the 3rd buffer; once active, switchable live (`OFF / FrameGen / VRR LFC`) in Web UI. |
 
 ### `res_pct` Reference Values (4K Output)
 
@@ -78,14 +79,15 @@ All options below default to **`0`** and require loading the payload **before** 
 
 ---
 
-## 4. Stability & Behavior
+## 4. Stability, Weather & Web UI
 
 | Option | Values | Default | What it does |
 | --- | --- | --- | --- |
 | **`close_fix`** | `0` / `1` | `1` | Prevents **`CE-108255-1`** when closing the game (`1` = enabled by default). |
-| **`weather_fix`** | `0` / `1` | `0` | *(Experimental)* Fixes permanent sunny weather on `01.002.001` by bypassing the broken calendar forecast (`0x53bb0f0`) so the game uses its native Leonida regional dynamic weather cycle. |
-| **`daemon`** | `0` / `1` | `0` | `0` = patch once and exit; `1` = stay running in background, reload `fps.txt`, and re-patch on game restarts. Launching the payload again automatically replaces any running daemon instance. |
+| **`weather_fix`** | `0` / `1` | `0` | `[LIVE]` Unlocks all **181 native weather cycles** (`0xd7970a8`) in the cycle selector (`0x14e7421` + `0x14e749f`) with zero code cave and no artificial timers. |
+| **`preset`** | `0`–`15` | `0` | Startup Timecycle ReShade preset (`0` = Stock, `1`–`15` = ViceTuner visual profiles). |
+| **`drs`** | `0` / `30` / `40` / `60` | `0` | `[LIVE]` Dynamic Resolution Scaling (`TAA2U` & `PSSR`) — smoothly lowers internal render `%` within the boot VRAM ceiling (down to `45%`) to hold the target FPS; requires `res_pct > 0`. |
 
 ---
 
-Logs are saved to `/data/gtavi-unlockfps/gtavi-unlockfps.log`. See **[SETTINGS.md](SETTINGS.md)** for ready-to-use presets.
+Logs are saved to `/data/vicetuner/vicetuner.log`. See **[SETTINGS.md](SETTINGS.md)** for ready-to-use presets.

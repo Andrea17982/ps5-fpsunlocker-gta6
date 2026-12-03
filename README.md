@@ -1,15 +1,31 @@
-# GTA VI FPS Unlocker (PS5)
+<p align="center">
+  <img src="assets/banner.jpg" alt="ViceTuner — GTA VI FPS Unlocker, Frame Generation, PS5 ReShade & Live Tuner" width="100%" />
+</p>
 
-A lightweight `.elf` runtime payload for jailbroken **PlayStation 5** & **PS5 Pro** consoles that unlocks the 30 FPS cap, fixes delta-time game speed above 30 FPS, and lets you customize the internal render resolution scale (`TAA2U` on base PS5, **PSSR** on PS5 Pro) in *Grand Theft Auto VI* directly in memory—without modifying any game files on disk or degrading graphics quality presets.
+# ViceTuner *(formerly GTA VI FPS Unlocker)*
 
-## Requirements
+An all-in-one `.elf` runtime payload for jailbroken **PlayStation 5** & **PS5 Pro** consoles combining our **GTA VI FPS Unlocker**, native **PS5 GPU Frame Generation & VRR LFC**, **120 Hz auto-negotiation**, **PS5 ReShade**, **Live Camera FOV & 21:9/32:9 Ultrawide**, **Anti-Downgrade toggles**, **Dynamic Weather**, and an embedded **Web UI (`http://<PS5-IP>:6160`)**—all in a single payload, without modifying any game files on disk.
+
+## Features
+
+| Feature | What you get in-game |
+|---|---|
+| **FPS Unlocker, DRS & 120 Hz** | Unlock 30 FPS up to `40 / 60 FPS` (or `30 -> 60` / `40 -> 80 FPS` with FrameGen) with exact 1.0x `fwTimer` speed, custom `TAA2U` (Base PS5) / `PSSR` (PS5 Pro) render scale (`res_pct`), **Live Dynamic Resolution Scaling (`drs`)**, `1080p`/`1440p` output, automatic HDMI 120 Hz with 60 Hz fallback, `pro_highres`/`base_highres`, and `CE-108255-1` close-game fix. |
+| **Native Frame Generation (`fg=1`) & VRR LFC (`fg=2`)** | 100% native PS5 GPU compute shader (`gfx1013`, ~32 MB RAM) doubling **30 -> 60 FPS** or **40 -> 80 FPS** on 60 Hz, 120 Hz, and VRR displays (both HDR & SDR) with **FSR 3-style Depth-aware 5-tap MV Dilation**, **Depth Disocclusion Guard**, **temporal motion validation**, **Camera-Pan Relaxation**, crisp binary selection with sub-pixel 4-tap bilinear sampling, **VRR LFC** frame doubling (`< 48 FPS` on 120 Hz VRR), live **OFF / FrameGen / VRR LFC** switching, HUD zone locks, and self-correcting 60 Hz VBlank phase lock. |
+| **Web UI (`:6160`), Telemetry & Media Tile** | Minimalist PS5-style Web UI (`http://<PS5-IP>:6160`) with **hardware-filtered PS5 Fat/Slim & Pro presets**, **Live Frame-Time Graph**, **CPU/SoC temperatures**, **hardware & mod-conflict diagnostics**, DualSense-friendly `−`/`+` steppers, and a PS5 home Media Tile shortcut. Automatically migrates legacy `/data/gtavi-unlockfps/fps.txt`. |
+| **PS5 ReShade & Live Telemetry** | Real-time PostFX calibration—not just simple color tints. Switch between **16 zero-flicker Timecycle profiles** (*Stock, Vice City Neon, Crisp & Clear, Filmic Cinema, Clear Night, Miami Sunset, OLED True Black, Natural Daylight, Gritty Liberty, Neo-Noir B&W, Cyberpunk 2084, 80s VHS Retro, Tropical HDR, Teal & Orange, Vintage Sepia, Emerald Cinema*) and fine-tune saturation, exposure, bloom, vignette, film grain, and chromatic aberration live, plus a **Live FPS counter**. |
+| **Live Camera & World Controls** | Adjust camera FOV (`0.70x–1.40x`) and **21:9 / 32:9 Ultrawide** simultaneously live, toggle **Anti-Downgrade** (Sky Fix, LOD Lock, Action-Mode Quality Lock), and unlock all **181 native weather cycles** (`weather_fix=1`). |
+
+## Requirements & Compatibility
 
 * Jailbroken PlayStation 5 or PS5 Pro
-* **Grand Theft Auto VI (`PPSA01547`, `PPSA29660`, `PPSA38500` — `v01.002.001`)**
+* **Grand Theft Auto VI (`PPSA01547`, `PPSA29660`, `PPSA38500` — `v01.002.001` & `v01.002.002`)**
+* **Incompatible with `VI-Patch` (and other XML/ELF patches occupying the `.text` code-cave region):** Disable all GTAVI patches in PS Patch System / `VI-Patch` before running ViceTuner, otherwise hooks and Frame Generation cannot allocate clean `.text` space. ViceTuner already includes FPS unlock, 120 Hz, Weather Fix, Close Fix, Camera FOV, Ultrawide, and ReShade in one payload.
+* **Compatible with `CheatRunner`:** All ViceTuner code caves live above `0x8f6a800`, clear of CheatRunner's `0x8f69300–0x8f6a7b0` region.
 
 ## Download
 
-* **Direct download:** Grab the latest prebuilt `.elf` from **Releases** (`https://github.com/HSgod/ps5-fpsunlocker-gta6/releases/latest`).
+* **Direct download:** Grab the latest prebuilt `ViceTuner_v*.elf` from [**Releases**](https://github.com/HSgod/ps5-fpsunlocker-gta6/releases/latest).
 * **PS5 Payload Manager (auto-updates):**
   1. Open **PS5 Payload Manager** -> **Settings** -> enable **Multiple Payload Sources**.
   2. Go to **Manage Sources** -> **+ Add Source**.
@@ -20,27 +36,31 @@ A lightweight `.elf` runtime payload for jailbroken **PlayStation 5** & **PS5 Pr
 
 ## Usage
 
-1. Load the `GTAVI UnlockFPS` `.elf` payload through your Payload Manager (PLDMGR / `elfldr`).
-2. A PS5 notification will appear confirming the payload is ready and waiting for GTAVI (`PPSA01547` / `PPSA29660` / `PPSA38500`) to launch *(up to 10 minutes in one-shot mode, or indefinitely when `daemon=1`)*.
-3. Start GTAVI *(load the payload **before** starting the game so built-in 120 Hz negotiation, `TAA2U` / `PSSR` scaling, Frame Generation, and optional graphics tweaks apply before init)*.
-4. Once detected, the payload verifies the target code in memory, applies the patches, confirms readback, and either exits (`daemon=0`) or stays running in the background to re-patch future launches (`daemon=1`). Running the payload again automatically replaces any existing daemon instance and reloads `fps.txt`.
+1. Send `ViceTuner_v*.elf` to your PS5 via **PS5 Payload Manager** (PLDMGR), `etaHEN`, or `elfldr` (port `9021`).
+2. A PS5 notification appears with your Web UI address: **`ViceTuner ready at http://<PS5-IP>:6160`**.
+3. Open `http://<PS5-IP>:6160` on your phone, PC, or PS5 browser (`http://127.0.0.1:6160`) to adjust boot options (**Performance** tab) before launching GTAVI *(or edit `/data/vicetuner/config.txt` directly)*.
+4. Launch **GTAVI** *(start the payload **before** launching the game so 120 Hz negotiation, Frame Generation, `TAA2U`/`PSSR` scaling, and boot quality tweaks apply before init)*.
+5. Use the **Performance**, **Visual Presets**, **ReShade**, and **Camera & World** tabs live in-game—most options apply instantly without restarting. Sending the payload again automatically replaces any running daemon instance.
 
 ## Configuration & Presets
 
-On first run, the payload creates `/data/gtavi-unlockfps/fps.txt` with default settings (**`fps=60`**, **`res_pct=50`** (`1920x1080` internal), **`refresh_hz=auto`**, **`close_fix=1`**). Edit it anytime over FTP without rebuilding.
+Settings are stored in `/data/vicetuner/config.txt` *(existing `/data/gtavi-unlockfps/fps.txt` configs are migrated automatically on first run)*.
 
-* **[SETUP.md](SETUP.md)** — full list of all `fps.txt` options, `res_pct` resolution reference table, and memory limit guide.
+* **[SETUP.md](SETUP.md)** — full list of all config options, `res_pct` resolution reference table, and memory limit guide.
 * **[SETTINGS.md](SETTINGS.md)** — ready-to-use presets for **PS5 Fat/Slim** & **PS5 Pro** and how to combine `output_res` with `res_pct`.
 
-Logs are saved to `/data/gtavi-unlockfps/gtavi-unlockfps.log`.
+Logs are saved to `/data/vicetuner/vicetuner.log`.
 
 ## Frame Generation (Experimental)
-Set `fg=1` in your config to double your target framerate natively on the PS5 GPU (**30 -> 60 FPS** or **40 -> 80 FPS**).
 
-* **Zero input lag:** Unlike traditional Frame Generation (like Lossless Scaling) that holds back a real frame to blend between two frames, this predicts the next frame forward—so real frames reach the screen immediately with no extra delay.
-* **100% native on PS5:** Runs directly on the PS5 GPU using the game's own motion data (no PC, capture card, or external apps needed).
-* **Recommended presets:** `fps=30, res_pct=55, refresh_hz=auto, motion_blur=0, low_shadows=1, low_reflections=1, low_volumetric=1, fg=1` (PS5 Fat/Slim) or `fps=30, res_pct=60, refresh_hz=auto, motion_blur=0, fg=1` (PS5 Pro). See **[SETTINGS.md](SETTINGS.md)** for full presets.
-* **Current status (v1.31):** Stable on 60 Hz, 120 Hz, and VRR displays (`4K` / `1440p` / `1080p`) with minimal ghosting and locked HUD zones. **What's still in progress:** dialing in full native-like smoothness during fast camera pans without reintroducing ghosting or texture artifacts—that's our main focus for upcoming updates.
+Enable **`fg=1`** in the Web UI (**Performance** tab) or config file to double your target framerate natively on the PS5 GPU (**30 -> 60 FPS** or **40 -> 80 FPS**).
+
+* **Lower input latency than stock 30 FPS @ 60 Hz:** Forward extrapolation (`N -> N+0.5`) combined with 120 Hz HDMI scanout (`8.3 ms`) and CPU-side pacing avoids the +1 frame latency penalty of traditional frame interpolation—presenting real frames immediately without holding them back.
+* **VRR LFC mode (`fg=2`):** Clean frame doubling (`buf[2] = curr`, zero FG artifacts) that automatically activates below PS5's **48 Hz VRR floor** in unlocked `fps=60` mode, keeping 120 Hz VRR active down to ~25–47 FPS.
+* **100% native on PS5 (~32 MB RAM):** Runs directly on `libSceAgcDriver` using the game's own motion vectors—no PC, capture card, or 1 GiB memory cuts needed.
+* **Recommended FG mode — `40 -> 80 FPS` (120 Hz VRR):** Because 40 FPS base frames have 25% shorter motion vectors (`25.0 ms` vs `33.3 ms`), **`40 -> 80` delivers noticeably cleaner image quality, lower latency, and far less ghosting/texture tearing than `30 -> 60`**. Use `fps=40, res_pct=50, lod_scale=80, refresh_hz=auto, motion_blur=0, low_shadows=1, low_reflections=1, low_volumetric=1, fg=1` (PS5 Fat/Slim) or `fps=40, res_pct=60, refresh_hz=auto, motion_blur=0, fg=1` (PS5 Pro).
+* **`30 -> 60 FPS` (for 60 Hz TVs):** Available for 60 Hz displays without 120 Hz/VRR; due to longer 33 ms motion vectors, more edge ghosting or texture tearing can appear during fast camera pans compared to `40 -> 80`. See **[SETTINGS.md](SETTINGS.md)** for full presets.
+* **SDR (HDR OFF) preferred for FrameGen:** Both HDR and SDR are auto-detected, but disabling HDR in PS5 display settings currently gives cleaner edges and less ghosting with `fg=1` (sRGB matches the shader's guard thresholds more closely than HDR PQ).
 * **Known limitations:** Experimental feature—minor ghosting or occasional unevenness in fast camera motion can still appear. Report bugs via **GitHub Issues** or **Discord** and attach your full log.
 
 ## Community & Bug Reports
@@ -56,19 +76,7 @@ Unlocking the 30 FPS cap (especially combined with a lower `res_pct`) removes th
 * **Recommended steps if temps are high:**
   * Adjust your fan curve / target temperature via **etaHEN / PS5 Fan Control**.
   * Ensure open ventilation and clean the heatsink/fan of dust.
-  * Optionally raise `res_pct` (e.g. `55`–`60`) or lower `fps` in `fps.txt` to reduce sustained CPU load.
-
-## How It Works
-
-* Watches running `eboot.bin` processes strictly for `PPSA01547`, `PPSA29660`, and `PPSA38500` without touching memory of system apps or other titles.
-* Resolves the game's ASLR base address and verifies **64 bytes of surrounding context** at every patch site before writing (see `src/gtavi-unlockfps.c` for exact RVAs).
-* **FPS Unlock & Delta-Time Speed Fix:** Patches both target FPS writer sites and lowers `fwTimer`'s minimum delta-time floor from `1/30s` to `1/3000s` (`0x39aec33e`) so gameplay runs at exact 1.0x speed above 30 FPS.
-* **TAA2U & PSSR Render Resolution Scale:** Patches `TAA2U::Update()` (base PS5) and `PSSR::GetRenderDimensions()` (PS5 Pro) with multiple-of-4 width/height rounding so both full-res and half-res buffers are always even.
-* **Close-Game `CE-108255-1` Fix (`close_fix=1`):** Bypasses the synchronous `SAVEDATAA00` / `SPACECHECK00.dat` probe (`0x65742c0`) so closing GTAVI no longer triggers `CE-108255-1`.
-* **Dynamic Weather Fix (`weather_fix=1`, experimental):** Bypasses the broken `01.002.001` calendar forecast (`0x53bb0f0`) so `CWeather` falls back to the native Leonida regional dynamic weather cycle (rain, clouds, storms) instead of staying stuck on sunny.
-* **Built-in HDMI 120 Hz & Automatic Refresh Rate (`refresh_hz=auto`):** Waits for `libSceVideoOut.sprx` initialization and hooks `sceVideoOutOpen` via its GOT slot (`0xa3eaa00`) using a lightweight 111-byte wrapper (`sceVideoOutIsOutputSupported` / `sceVideoOutConfigureOutput` mode `15`) placed in a dynamically verified `.text` tail cave—no external `ps-patch-system` needed. Applies the 120 Hz `sceVideoOutSetFlipRate` dividers only if 120 Hz succeeds, and automatically falls back to 60 Hz on 60 Hz TVs.
-* **Early Boot Freeze & Optional Tweaks:** Uses `SIGSTOP`/`SIGCONT` before engine init when boot-time options are enabled (`refresh_hz=auto`/`120`, `pro_highres`, `base_highres`, `output_res`, `pro_rt_half`, `pro_taa2u`, `low_shadows`, `low_reflections`, `low_volumetric`, `lod_scale`, `low_bvh`, `motion_blur`, `fg`).
-* Uses kernel DMAP page-table writes on FW >= 8.40, or `mdbg_copyin` on older firmwares.
+  * Optionally raise `res_pct` (e.g. `55`–`60`) or lower `fps` to reduce sustained CPU load.
 
 ## Building from Source
 
