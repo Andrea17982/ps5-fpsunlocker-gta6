@@ -217,6 +217,55 @@ fg_blend_main:
     s_and_b64 s[48:49], s[48:49], s[50:51]
     s_or_b64 s[46:47], s[46:47], s[48:49]
     s_andn2_b64 vcc, vcc, s[46:47]
+    /* Temporal motion validation (PR #56):
+     * Pixels rejected above already use curr(p); skip their temporal fetch. */
+    s_and_saveexec_b64 s[50:51], vcc
+    s_cbranch_execz .Lrestore_exec
+
+    /* d is a half-frame sampling displacement. Check whether the full-frame
+     * correspondence prev(p + 2d) looks like curr(p). Reject points outside
+     * the previous image, while clamping the texture fetch itself. */
+    v_cvt_f32_u32 v6, v2
+    v_cvt_f32_u32 v7, v3
+    v_fma_f32 v6, 2.0, v8, v6
+    v_fma_f32 v7, 2.0, v9, v7
+    v_rndne_f32 v6, v6
+    v_rndne_f32 v7, v7
+    v_cvt_i32_f32 v6, v6
+    v_cvt_i32_f32 v7, v7
+    v_cmp_ge_u32_e64 s[46:47], s39, v6
+    v_cmp_ge_u32_e64 s[48:49], s52, v7
+    s_and_b64 vcc, vcc, s[46:47]
+    s_and_b64 vcc, vcc, s[48:49]
+    v_max_i32 v6, 0, v6
+    v_min_i32 v6, s39, v6
+    v_max_i32 v7, 0, v7
+    v_min_i32 v7, s52, v7
+    image_load v[24:27], v[6:7], s[12:19] dmask:0xf dim:SQ_RSRC_IMG_2D
+    s_waitcnt vmcnt(0)
+
+    /* Limit residual error after reprojection. The cap keeps large temporal
+     * changes from allowing an unrelated match after a scene cut. */
+    v_sub_f32 v24, v24, v16
+    v_sub_f32 v25, v25, v17
+    v_sub_f32 v26, v26, v18
+    v_and_b32 v24, s44, v24
+    v_and_b32 v25, s44, v25
+    v_and_b32 v26, s44, v26
+    v_add_f32 v24, v24, v25
+    v_add_f32 v24, v24, v26
+    v_mul_f32 v25, 0.5, v30
+    s_mov_b32 s40, 0x3d23d70a           /* 0.04 temporal residual floor */
+    v_add_f32 v25, s40, v25
+    s_mov_b32 s40, 0x3e19999a           /* 0.15 */
+    v_min_f32 v25, s40, v25
+    v_min_f32 v25, v30, v25             /* never accept a worse match than unwarped */
+    v_cmp_ge_f32_e64 s[46:47], v25, v24
+    s_and_b64 vcc, vcc, s[46:47]
+
+.Lrestore_exec:
+    s_and_b64 vcc, vcc, exec
+    s_mov_b64 exec, s[50:51]
     v_cndmask_b32 v16, v16, v20, vcc
     v_cndmask_b32 v17, v17, v21, vcc
     v_cndmask_b32 v18, v18, v22, vcc
