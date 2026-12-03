@@ -111,6 +111,17 @@ static void pace_game_frame(const struct fg_rt_syms *s, struct fg_rt_ctx *c, uin
     fn_usleep_t do_usleep = (fn_usleep_t)(uintptr_t)s->fn_usleep;
     fn_proc_time_us_t get_time = (fn_proc_time_us_t)(uintptr_t)s->fn_proc_time_us;
     uint64_t next_us = c->last_exec_us + (uint64_t)target_us;
+    if (__atomic_load_n(&c->game_flip_rate, __ATOMIC_RELAXED) == 1 && c->fg_buf_va) {
+        /* Self-correcting 60 Hz VBlank phase lock: if a skip occurred, delay the
+         * next game frame by +2 ms so out-of-phase boots (which otherwise stick at
+         * 30 FPS / fg_flips=0) and heavy hitches walk back into pending==0. */
+        volatile uint32_t *last_skips = (volatile uint32_t *)(uintptr_t)(c->fg_buf_va + 0x01fe0104ull);
+        uint32_t cur_skips = __atomic_load_n(&c->fg_skip_cnt, __ATOMIC_RELAXED);
+        if (cur_skips > *last_skips) {
+            *last_skips = cur_skips;
+            next_us += 2000ull;
+        }
+    }
     if (now >= next_us || (next_us - now) > 50000ull)
         return;
     while (now < next_us) {
@@ -308,6 +319,7 @@ static void submit_fg_job(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
         void *thr = 0;
         fence = (volatile uint32_t *)(uintptr_t)(c->fg_buf_va + 0x01fe0100ull);
         *fence = 0u;
+        fence[1] = 0u; /* last_skips for 60 Hz phase-nudge */
         if (s->shader_size > 0u && s->shader_size <= sizeof(s->shader_code)) {
             volatile uint8_t *sh_dst = (volatile uint8_t *)(uintptr_t)(c->fg_buf_va + 0x01fe0800ull);
             uint32_t j;
