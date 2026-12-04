@@ -25,7 +25,7 @@
 #include <ps5/mdbg.h>
 #endif
 
-#define PID_PATH     "/data/gtavi-unlockfps.pid"
+#define PID_PATH     "/system_tmp/gtavi-unlockfps.pid"
 #define APP_INFO_LEN 0x100
 
 typedef struct notify_request {
