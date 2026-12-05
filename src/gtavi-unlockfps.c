@@ -46,6 +46,7 @@
 
 #ifndef HOST_TEST
 #include <sys/syscall.h>
+#include "lfc_host.h"
 #include "vt_bridge.h"
 #include <ps5/kernel.h>
 #endif
@@ -434,7 +435,9 @@ static void format_opt_flags(char *buf, size_t sz, int hz_active, int fg_active)
     if (g_cfg.base_highres)
         len += (size_t)snprintf(buf + len, sz - len, ", BaseHR");
     if (fg_active)
-        len += (size_t)snprintf(buf + len, sz - len, g_cfg.fg == 2u ? ", VRR-LFC" : ", FrameGen");
+        len += (size_t)snprintf(buf + len, sz - len, ", FrameGen");
+    else if (g_cfg.lfc && hz_active == 1)
+        len += (size_t)snprintf(buf + len, sz - len, ", VRR-LFC");
     if (g_cfg.weather_fix)
         len += (size_t)snprintf(buf + len, sz - len, ", WeatherFix");
 }
@@ -803,6 +806,8 @@ static uint32_t g_active_pid = 0;
 static uint64_t g_active_base = 0;
 
 #ifndef HOST_TEST
+static int g_lfc_ready = 0;      /* VRR LFC may go into the running game (see start_lfc) */
+
 static void sync_from_vt_config(const struct vt_config *c) {
     g_cfg = *c;
     if (g_cfg.fg == 1u && g_cfg.refresh_hz == REFRESH_HZ_60 && g_cfg.fps > 30u) {
@@ -812,9 +817,50 @@ static void sync_from_vt_config(const struct vt_config *c) {
     }
 }
 
+/* VRR LFC (lfc=1) holds the flip rate unless FrameGen is switched on in a game that
+ * has it. */
+static int lfc_wanted(uint32_t pid, uint64_t base) {
+    return g_cfg.lfc && !(g_cfg.fg && fg_runtime_cave_va(pid, base));
+}
+
+/* Puts VRR LFC into the state the settings ask for: at the start of a session, and
+ * whenever fg / lfc are switched in the Web UI while the game runs (the bridge has
+ * already paused or resumed FrameGen). Returns 1 when it is on. */
+static int apply_lfc(uint32_t pid, uint64_t base) {
+    if (!g_lfc_ready)
+        return 0;
+    if (lfc_wanted(pid, base))
+        return lfc_runtime_start(pid, base);
+    lfc_runtime_stop(pid, base);
+    return 0;
+}
+
+/* VRR LFC needs no boot-time patch: it can go in once the game runs in 120 Hz mode. */
+static void start_lfc(uint32_t pid, uint64_t base, int hz_active, int already_open) {
+    unsigned long until = elapsed_ms() + LFC_INSTALL_DELAY_S * 1000u;
+
+    if (!hz_active) {
+        if (lfc_wanted(pid, base))
+            logmsg("WARN", "lfc ignored: it needs the 120 Hz output mode (refresh_hz=auto on a 120 Hz display)");
+        return;
+    }
+    /* On a fresh boot, let other payloads write their .text caves first so the
+     * cave scan sees them. */
+    while (!already_open && elapsed_ms() < until && kill((pid_t)pid, 0) == 0) {
+        vt_bridge_poll(50);
+        usleep(EARLY_POLL_USEC);
+    }
+    if (kill((pid_t)pid, 0) != 0)
+        return;
+    g_lfc_ready = 1;
+    if (apply_lfc(pid, base))
+        wait_and_dump_lfc_runtime(pid, base);
+}
+
 static void on_vt_cfg_change(const struct vt_config *c, int live_only) {
     sync_from_vt_config(c);
     if (live_only && g_active_pid && g_active_base) {
+        apply_lfc(g_active_pid, g_active_base);
         update_live_globals(g_active_pid, g_active_base);
         trigger_fliprate_recalc(g_active_pid, g_active_base);
         if (g_cfg.weather_fix) {
@@ -1056,6 +1102,10 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
         notify("FPS Unlocked%s", flags);
     }
 
+#ifndef HOST_TEST
+    start_lfc(pid, base, hz_active, already_open);
+#endif
+
     if (fg_probe_hooked)
         wait_and_dump_fg_runtime(pid, base, g_cfg.weather_fix);
 
@@ -1112,10 +1162,10 @@ int main(void) {
             notify("v%s ready at %s", TOOL_VERSION, vt_url);
     }
 #endif
-    logmsg("INFO", "ViceTuner v%s started (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, close=%u, fg=%u)",
+    logmsg("INFO", "ViceTuner v%s started (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, close=%u, fg=%u, lfc=%u)",
            TOOL_VERSION, g_cfg.fps, g_cfg.res_pct, refresh_hz_str(g_cfg.refresh_hz), g_cfg.output_res, g_cfg.motion_blur,
            g_cfg.pro_highres, g_cfg.pro_rt_half, g_cfg.pro_taa2u, g_cfg.low_shadows, g_cfg.low_reflections,
-           g_cfg.low_volumetric, g_cfg.lod_scale, g_cfg.low_bvh, g_cfg.base_highres, g_cfg.close_fix, g_cfg.fg);
+           g_cfg.low_volumetric, g_cfg.lod_scale, g_cfg.low_bvh, g_cfg.base_highres, g_cfg.close_fix, g_cfg.fg, g_cfg.lfc);
 #ifndef HOST_TEST
     logmsg("INFO", "console firmware %x.%02x", kernel_get_fw_version() >> 24,
            (kernel_get_fw_version() >> 16) & 0xff);
@@ -1154,6 +1204,7 @@ int main(void) {
             g_active_pid = 0;
             g_active_base = 0;
 #ifndef HOST_TEST
+            g_lfc_ready = 0;
             vt_bridge_detach();
 #endif
             skipped_n = 0;
@@ -1182,10 +1233,10 @@ int main(void) {
                 vt_bridge_reload_config();
                 sync_from_vt_config(vt_bridge_config());
 #endif
-                logmsg("INFO", "reloaded settings for new launch (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, close=%u, fg=%u)",
+                logmsg("INFO", "reloaded settings for new launch (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, close=%u, fg=%u, lfc=%u)",
                        g_cfg.fps, g_cfg.res_pct, refresh_hz_str(g_cfg.refresh_hz), g_cfg.output_res, g_cfg.motion_blur,
                        g_cfg.pro_highres, g_cfg.pro_rt_half, g_cfg.pro_taa2u, g_cfg.low_shadows, g_cfg.low_reflections,
-                       g_cfg.low_volumetric, g_cfg.lod_scale, g_cfg.low_bvh, g_cfg.base_highres, g_cfg.close_fix, g_cfg.fg);
+                       g_cfg.low_volumetric, g_cfg.lod_scale, g_cfg.low_bvh, g_cfg.base_highres, g_cfg.close_fix, g_cfg.fg, g_cfg.lfc);
             }
             /* Always rebuild boot patches from latest g_cfg (covers Web UI edits before first launch) */
             build_patches(&patches);

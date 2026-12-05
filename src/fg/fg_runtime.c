@@ -162,7 +162,6 @@ static void *fg_pace_thread(void *arg) {
     uint32_t last_seq = 0u;
     uint64_t last_seen_real_ts = 0ull;
     uint64_t last_fg_flip_us = 0ull;
-    int lfc_active = 0;
     (void)arg;
 
     for (;;) {
@@ -183,20 +182,6 @@ static void *fg_pace_thread(void *arg) {
         uint32_t avg_us = __atomic_load_n(&c->avg_dt_us, __ATOMIC_RELAXED);
         const volatile uint32_t *dt_cur = (const volatile uint32_t *)(uintptr_t)(
             c->fg_buf_va + FG_SCRATCH_OFF + ((seq & 1u) ? FG_DESC1_OFF : FG_DESC0_OFF));
-        int is_lfc = (dt_cur[48] != 0u);
-        /* In unlocked VRR LFC mode (fps=60), use hysteresis around PS5's 48 Hz VRR floor:
-         * engage doubling at <= 47.6 FPS (>= 21.0 ms) and disengage at >= 52.0 FPS (<= 19.2 ms)
-         * so hovering near 48 FPS never oscillates between 1x and 2x every few frames. */
-        if (is_lfc && base_frame_us <= 18000u && avg_us > 0u) {
-            if (!lfc_active && avg_us >= 21000u)
-                lfc_active = 1;
-            else if (lfc_active && avg_us <= 19200u)
-                lfc_active = 0;
-            if (!lfc_active)
-                continue;
-        } else {
-            lfc_active = 0;
-        }
         uint32_t frame_us = base_frame_us;
         if (!is_60hz && avg_us > base_frame_us)
             frame_us = (avg_us > 40000u) ? 40000u : avg_us;
@@ -266,7 +251,7 @@ static void *fg_pace_thread(void *arg) {
         }
 
         if (*fence >= seq && vo_h > 0) {
-            if (dt_cur[34] == 0u && dt_cur[48] == 0u) {
+            if (dt_cur[34] == 0u) {
                 __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
                 continue;
             }
@@ -281,11 +266,9 @@ static void *fg_pace_thread(void *arg) {
             if (poll_fst(get_fst, vo_h, st) == 0) {
                 int cb = (int)(st[7] & 0xffffffffu);
                 uint32_t pending = (uint32_t)(st[6] >> 32);
-                /* Strict monotonic guard: never flip (N-1)+0.5 if real frame N already landed.
-                 * In VRR LFC mode, also require pending == 0 so a duplicate frame never delays
-                 * a real game frame (prevents input latency spikes). */
+                /* Strict monotonic guard: never flip (N-1)+0.5 if real frame N already landed. */
                 int late = ((cb == 0 || cb == 1) && base_real_ts && st[1] > base_real_ts);
-                uint32_t max_pending = (is_60hz || is_lfc) ? 0u : 1u;
+                uint32_t max_pending = is_60hz ? 0u : 1u;
                 if (!late && pending <= max_pending &&
                     (__atomic_load_n(&c->reg_state, __ATOMIC_ACQUIRE) & FG_BUFFER_REGISTERED) &&
                     vo_h == __atomic_load_n(&c->vo_handle, __ATOMIC_RELAXED)) {
@@ -425,11 +408,10 @@ static void submit_fg_job(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
                 vel_ok = 1u;
             }
         }
-        /* +0x80: vel_w, vel_h, vel_ok (0 in LFC mode -> clean curr copy), max_x */
-        uint32_t lfc_on = fg_ctrl()->fg_lfc ? 1u : 0u;
+        /* +0x80: vel_w, vel_h, vel_ok, max_x */
         dt[32] = vel_w;
         dt[33] = vel_h;
-        dt[34] = lfc_on ? 0u : vel_ok;
+        dt[34] = vel_ok;
         dt[35] = out_w - 1u;
         /* +0x90: max_y, hud_top_y, hud_mm_x, hud_mm_y (scaled proportionally from 4K) */
         uint32_t hud_bot_y = (out_h * 1580u) / 2160u;
@@ -447,8 +429,6 @@ static void submit_fg_job(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
         dt[45] = hud_bot_y;
         dt[46] = (out_w >> 1) - 24u;
         dt[47] = (out_h >> 1) - 24u;
-        /* +0xc0: lfc_on (1 = VRR LFC clean frame doubling, 0 = FrameGen warp) */
-        dt[48] = lfc_on;
         /* +0xc4: depth_ok, +0xe0..+0xff: T# depth (R32_FLOAT reversed-Z, auto-discovered) */
         {
             const volatile uint32_t *dep_td = (const volatile uint32_t *)(uintptr_t)(scratch_va + FG_DEP_TD_OFF);
@@ -545,17 +525,10 @@ static __attribute__((noinline)) fn_upscaler_exec_t record_upscaler_frame(uint32
 
         /* Wait until real frame N-1 lands on HDMI so last_real_buf points to N-1 (never stale N-2).
          * 30->60 modes (rate 1/3) hold buf[2] for 16.68 ms so allow up to 14 ms (absorbed by
-         * pace_game_frame's 33.37 ms sleep); 40->80/VRR (rate 2) caps at 6 ms.
-         * In unlocked VRR LFC (fps=60) above 48 FPS, skip waiting & GPU copy completely (0 ms lag). */
+         * pace_game_frame's 33.37 ms sleep); 40->80/VRR (rate 2) caps at 6 ms. */
         const volatile struct fg_rt_ctrl *ctrl = fg_ctrl();
         int32_t flip_rate = __atomic_load_n(&c->game_flip_rate, __ATOMIC_RELAXED);
-        uint32_t cur_avg = __atomic_load_n(&c->avg_dt_us, __ATOMIC_RELAXED);
-        uint32_t g_us = *(const volatile uint32_t *)(uintptr_t)(s->base + FG_TARGET_FT_US_RVA);
-        int lfc_idle = (__atomic_load_n(&c->pace_started, __ATOMIC_RELAXED) &&
-                        ctrl->fg_lfc && g_us > 0u && g_us <= 18000u &&
-                        cur_avg > 0u && cur_avg < 20500u);
-        uint64_t wait_limit_us = lfc_idle ? 0ull
-                               : ((flip_rate == 1 || flip_rate == 3) ? 14000ull : 6000ull);
+        uint64_t wait_limit_us = (flip_rate == 1 || flip_rate == 3) ? 14000ull : 6000ull;
         for (;;) {
             c->flip_st_rc = poll_fst(get_fst, c->vo_handle, st);
             if (c->flip_st_rc != 0 || !prev_flip_ts || !get_time || !do_usleep)
@@ -613,7 +586,7 @@ static __attribute__((noinline)) fn_upscaler_exec_t record_upscaler_frame(uint32
                     }
                 }
             }
-            if ((s->flags & 4u) && !lfc_idle &&
+            if ((s->flags & 4u) &&
                 (__atomic_load_n(&c->reg_state, __ATOMIC_ACQUIRE) & FG_BUFFER_REGISTERED)) {
                 /* Never dispatch FG on stale N-2 if N-1 hasn't landed on HDMI yet,
                  * and honor live pause/resume from ViceTuner Web UI (zero restart). */

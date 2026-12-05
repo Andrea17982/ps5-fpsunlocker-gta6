@@ -32,8 +32,7 @@
 
 struct fg_rt_ctrl {
     uint32_t fg_paused;        /* +0x00: 0 = active, 1 = paused live (no restart) */
-    uint32_t fg_lfc;           /* +0x04: 0 = FrameGen warp, 1 = VRR LFC (clean frame double) */
-    uint32_t reserved[2];      /* +0x08..+0x0f */
+    uint32_t reserved[3];      /* +0x04..+0x0f */
 };
 _Static_assert(sizeof(struct fg_rt_ctrl) == 16, "fg_rt_ctrl must be 16 bytes");
 
