@@ -26,6 +26,7 @@ void vt_config_defaults(struct vt_config *cfg) {
     cfg->close_fix       = 1u;
     cfg->weather_fix     = 0u;
     cfg->fg              = 0u;
+    cfg->lfc             = 0u;
     cfg->web_port        = VT_DEFAULT_PORT;
     cfg->preset          = 0u;
     cfg->auto_fps        = 0u;
@@ -65,6 +66,7 @@ void vt_config_clamp(struct vt_config *cfg) {
     cfg->close_fix   = cfg->close_fix ? 1u : 0u;
     if (cfg->weather_fix > 5u) cfg->weather_fix = 1u;
     if (cfg->fg > 2u) cfg->fg = 2u;
+    cfg->lfc = cfg->lfc ? 1u : 0u;
 
     if (cfg->web_port < 1024u || cfg->web_port > 65535u)
         cfg->web_port = VT_DEFAULT_PORT;
@@ -107,6 +109,7 @@ int vt_config_set_kv(struct vt_config *cfg, const char *key, const char *val) {
     else if (strcmp(key, "close_fix") == 0)       cfg->close_fix = (uint32_t)v;
     else if (strcmp(key, "weather_fix") == 0)     cfg->weather_fix = (uint32_t)v;
     else if (strcmp(key, "fg") == 0 || strcmp(key, "fg_probe") == 0) cfg->fg = (uint32_t)v;
+    else if (strcmp(key, "lfc") == 0)             cfg->lfc = (uint32_t)v;
     else if (strcmp(key, "fg_mode") == 0)         { /* legacy key */ }
     else if (strcmp(key, "daemon") == 0)          { /* legacy key, always resident */ }
     else if (strcmp(key, "web_port") == 0)        cfg->web_port = (uint32_t)v;
@@ -165,6 +168,7 @@ int vt_config_save(const struct vt_config *cfg, const char *path) {
         "close_fix=%u\n"
         "weather_fix=%u\n"
         "fg=%u\n"
+        "lfc=%u\n"
         "web_port=%u\n"
         "preset=%u\n"
         "auto_fps=%u\n"
@@ -173,7 +177,7 @@ int vt_config_save(const struct vt_config *cfg, const char *path) {
         cfg->motion_blur, cfg->pro_highres, cfg->pro_rt_half, cfg->pro_taa2u,
         cfg->low_shadows, cfg->low_reflections, cfg->low_volumetric,
         cfg->lod_scale, cfg->low_bvh, cfg->base_highres,
-        cfg->close_fix, cfg->weather_fix, cfg->fg,
+        cfg->close_fix, cfg->weather_fix, cfg->fg, cfg->lfc,
         cfg->web_port, cfg->preset, cfg->auto_fps, cfg->drs);
 
     fclose(f);
@@ -186,12 +190,12 @@ int vt_config_to_json(const struct vt_config *cfg, char *buf, size_t cap) {
         "\"pro_highres\":%u,\"base_highres\":%u,\"pro_rt_half\":%u,\"pro_taa2u\":%u,"
         "\"low_shadows\":%u,\"low_reflections\":%u,\"low_volumetric\":%u,"
         "\"lod_scale\":%u,\"low_bvh\":%u,\"motion_blur\":%u,\"close_fix\":%u,"
-        "\"weather_fix\":%u,\"fg\":%u,"
+        "\"weather_fix\":%u,\"fg\":%u,\"lfc\":%u,"
         "\"web_port\":%u,\"preset\":%u,\"auto_fps\":%u,\"drs\":%u}",
         cfg->fps, cfg->res_pct, cfg->refresh_hz, cfg->output_res,
         cfg->pro_highres, cfg->base_highres, cfg->pro_rt_half, cfg->pro_taa2u,
         cfg->low_shadows, cfg->low_reflections, cfg->low_volumetric,
         cfg->lod_scale, cfg->low_bvh, cfg->motion_blur, cfg->close_fix,
-        cfg->weather_fix, cfg->fg,
+        cfg->weather_fix, cfg->fg, cfg->lfc,
         cfg->web_port, cfg->preset, cfg->auto_fps, cfg->drs);
 }

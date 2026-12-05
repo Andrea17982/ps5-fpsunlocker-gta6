@@ -33,6 +33,8 @@ jobs:
             src/vt/vt_timecycle.c src/vt/vt_camera.c src/vt/vt_antidowngrade.c \
             -o /tmp/test_resolution
           /tmp/test_resolution
+          clang-18 -Wall -Wextra -Werror -Os -Isrc/lfc src/tests/test_lfc_sched.c -o /tmp/test_lfc_sched
+          /tmp/test_lfc_sched
 
       - name: Build ELF payload
         env:

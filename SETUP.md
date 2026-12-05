@@ -24,6 +24,7 @@ base_highres=0
 close_fix=1
 weather_fix=0
 fg=0
+lfc=0
 preset=0
 drs=0
 ```
@@ -40,6 +41,7 @@ drs=0
 | **`output_res`** | `0` / `1440` / `1080` | `0` | *(Experimental)* Changes output resolution (`0` = 4K, `1440` = 1440p, `1080` = 1080p) instead of upscaling to 4K. |
 | **`motion_blur`** | `0` / `1` | `1` | `[LIVE]` `1` = stock; `0` = disables motion blur for sharper motion (recommended with `fg=1` or `res_pct=50`). |
 | **`fg`** | `0` / `1` / `2` | `0` | *(Experimental)* `1` = native PS5 GPU **Frame Generation** (~32 MB RAM, auto HDR & SDR; **HDR OFF / SDR preferred**): use **`fps=40` (`40 -> 80`) on 120 Hz VRR** for cleanest quality and lowest lag, or **`fps=30` (`30 -> 60`) on 60 Hz TVs** (more edge artifacts during fast pans than `40 -> 80`). `2` = **VRR LFC** (zero-artifact frame doubling whenever unlocked `fps=60` dips below PS5's 48 Hz VRR floor on 120 Hz VRR displays). Must be `1` or `2` at boot to register the 3rd buffer; once active, switchable live (`OFF / FrameGen / VRR LFC`) in Web UI. |
+| **`lfc`** | `0` / `1` | `0` | `[LIVE]` **VRR LFC** for 120 Hz VRR displays (`refresh_hz=auto` / `120`): when the frame rate drops below what the `fps` cap can show without judder (~34 FPS with `fps=60`), the console repeats each real frame more often (flip rate), so new frames still appear the moment they are finished: smooth down to ~22 FPS, zero artifacts, no GPU cost or extra RAM. Inactive while `fg=1` or `fg=2` is running. |
 
 ### `res_pct` Reference Values (4K Output)
 
