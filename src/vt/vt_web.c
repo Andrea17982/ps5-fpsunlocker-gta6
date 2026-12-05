@@ -203,6 +203,7 @@ static void handle_client(int cfd, struct vt_state *st) {
             "\"lod_lock\":%u,\"sky_fix\":%u,\"quality_lock\":%u,"
             "\"fg_flips\":%u,\"fg_skips\":%u,\"fg_avg_dt_us\":%u,"
             "\"fg_rate\":%u,\"fg_reg_state\":%u,"
+            "\"lfc_rate\":%d,\"lfc_changes\":%u,"
             "\"cpu_temp_c\":%d,\"soc_temp_c\":%d,\"is_pro\":%d,"
             "\"fw_str\":\"%x.%02x\",\"hz120\":%d,\"fg_conflict\":%d,"
             "\"title_id\":\"%s\","
@@ -213,6 +214,7 @@ static void handle_client(int cfd, struct vt_state *st) {
             st->shm.count, st->lod_lock, st->sky_fix, st->quality_lock,
             st->fg_flips, st->fg_skips, st->fg_avg_dt_us,
             st->fg_rate, st->fg_reg_state,
+            st->lfc_rate, st->lfc_changes,
             st->cpu_temp_c, st->soc_temp_c, st->is_pro,
             st->fw_ver >> 24, (st->fw_ver >> 16) & 0xffu,
             st->hz120_active, st->fg_cave_conflict,

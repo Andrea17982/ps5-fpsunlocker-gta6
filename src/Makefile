@@ -16,8 +16,8 @@ endif
 TOOL_VERSION := $(shell sed -n 's/^\#define TOOL_VERSION "\(.*\)"/\1/p' gtavi-unlockfps.c)
 ELF := ViceTuner_v$(TOOL_VERSION).elf
 
-CFLAGS := -Wall -Wextra -Werror -Os -I. -Icore -Ifg -Ivt
-CORE_SRCS := gtavi-unlockfps.c core/ps5_sys.c core/ptwalk.c core/force120_host.c core/heap_patch.c fg/fg_host.c
+CFLAGS := -Wall -Wextra -Werror -Os -I. -Icore -Ifg -Ilfc -Ivt
+CORE_SRCS := gtavi-unlockfps.c core/ps5_sys.c core/ptwalk.c core/force120_host.c core/heap_patch.c fg/fg_host.c lfc/lfc_host.c
 VT_SRCS := vt/vt_bridge.c vt/vt_config.c vt/vt_web.c vt/vt_timecycle.c vt/vt_camera.c vt/vt_antidowngrade.c vt/vt_mediatile.c
 VT_LIBS := -lSceIpmi -lSceAppInstUtil -lSceUserService -lSceSystemService
 FG_CFLAGS := -Oz -fPIE -ffreestanding -fno-stack-protector -fomit-frame-pointer \
@@ -38,6 +38,17 @@ fg_runtime_blob.h: fg/fg_runtime.c fg/fg_runtime.h fg/fg_runtime.ld offsets.h
 	  od -An -tx1 -v fg_runtime.bin | awk '{ for (i=1; i<=NF; i++) printf "0x%s,", $$i; printf "\n"; }'; \
 	  echo '};'; } > $@
 	rm -f fg_runtime.o fg_runtime.elf fg_runtime.bin
+
+lfc_runtime_blob.h: lfc/lfc_runtime.c lfc/lfc_runtime.h lfc/lfc_sched.h fg/fg_runtime.ld fg/fg_runtime.h offsets.h
+	$(CC) $(FG_CFLAGS) -c lfc/lfc_runtime.c -o lfc_runtime.o
+	$(LD) -T fg/fg_runtime.ld --build-id=none -o lfc_runtime.elf lfc_runtime.o
+	$(OBJCOPY) -O binary -j .text lfc_runtime.elf lfc_runtime.bin
+	@sz=$$(wc -c < lfc_runtime.bin); echo "LFC_RUNTIME_BLOB size: $$sz B"
+	{ echo '/* Auto-generated from lfc/lfc_runtime.c */'; \
+	  echo 'static const uint8_t LFC_RUNTIME_BLOB[] = {'; \
+	  od -An -tx1 -v lfc_runtime.bin | awk '{ for (i=1; i<=NF; i++) printf "0x%s,", $$i; printf "\n"; }'; \
+	  echo '};'; } > $@
+	rm -f lfc_runtime.o lfc_runtime.elf lfc_runtime.bin
 
 fg_shader_blob.h: fg/fg_blend.s
 	$(GPU_AS) -x assembler --target=amdgcn-amd-amdhsa -mcpu=gfx1013 -mwavefrontsize64 -c fg/fg_blend.s -o fg_blend.o
@@ -60,13 +71,13 @@ vt_icon_data.h: ../assets/icon0.png
 	  od -An -tx1 -v ../assets/icon0.png | awk '{ for (i=1; i<=NF; i++) printf "0x%s,", $$i; printf "\n"; }'; \
 	  echo '};'; } > $@
 
-gtavi: fg_runtime_blob.h fg_shader_blob.h vt_ui_blob.h vt_icon_data.h
+gtavi: fg_runtime_blob.h lfc_runtime_blob.h fg_shader_blob.h vt_ui_blob.h vt_icon_data.h
 	$(CC) $(CFLAGS) -o "$(ELF)" $(CORE_SRCS) $(VT_SRCS) $(VT_LIBS)
 
 send: gtavi
 	$(PS5_DEPLOY) -h $(PS5_HOST) -p $(PS5_PORT) "$(ELF)"
 
 clean:
-	rm -f "$(ELF)" gtavi-unlockfps.elf fg_runtime.o fg_runtime.elf fg_runtime.bin fg_runtime_blob.h fg_blend.o fg_blend.bin fg_shader_blob.h vt_ui_blob.h vt_icon_data.h
+	rm -f "$(ELF)" gtavi-unlockfps.elf fg_runtime.o fg_runtime.elf fg_runtime.bin fg_runtime_blob.h fg_blend.o fg_blend.bin fg_shader_blob.h vt_ui_blob.h vt_icon_data.h lfc_runtime.o lfc_runtime.elf lfc_runtime.bin lfc_runtime_blob.h
 
 .PHONY: all gtavi send clean

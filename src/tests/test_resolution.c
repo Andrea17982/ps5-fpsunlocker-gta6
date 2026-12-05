@@ -112,6 +112,7 @@ int main(void) {
         assert(vt_config_set_kv(&cfg, "preset", "99") == 0 && cfg.preset == 0u);
         assert(vt_config_set_kv(&cfg, "fg", "2") == 0 && cfg.fg == 2u);
         assert(vt_config_set_kv(&cfg, "fg", "1") == 0 && cfg.fg == 1u);
+        assert(vt_config_set_kv(&cfg, "lfc", "7") == 0 && cfg.lfc == 1u);
         assert(vt_config_set_kv(&cfg, "daemon", "1") == 0);
         assert(vt_config_set_kv(&cfg, "fg_mode", "1") == 0);
         assert(vt_config_set_kv(&cfg, "unknown_key", "1") == -1);
@@ -119,7 +120,7 @@ int main(void) {
         vt_config_defaults(&cfg2);
         assert(vt_config_load(&cfg2, tmp_cfg) == 0);
         assert(cfg2.fps == cfg.fps && cfg2.refresh_hz == cfg.refresh_hz &&
-               cfg2.drs == cfg.drs && cfg2.fg == cfg.fg);
+               cfg2.drs == cfg.drs && cfg2.fg == cfg.fg && cfg2.lfc == cfg.lfc);
         remove(tmp_cfg);
         int jlen = vt_config_to_json(&cfg, json, sizeof(json));
         assert(jlen > 20 && jlen < (int)sizeof(json));

@@ -6,7 +6,7 @@
  *     0x08f6a8b0 .. 0x08f6a8da : VT_CAM_FOV_CAVE_RVA ( 43 B, Camera FOV + TAA sync)
  *     0x08f6a8e0 .. 0x08f6a8fb : VT_CAM_ASP_CAVE_RVA ( 28 B, Ultrawide Aspect hook)
  *     0x08f6a900 .. 0x08f6a96e : FORCE120_CAVE_RVA   (111 B, HDMI 120 Hz GOT hook)
- *     0x08f6a970 .. 0x08f6c000 : FG_RUNTIME_BLOB     (dynamic top-down placement)
+ *     0x08f6a970 .. 0x08f6c000 : FG_RUNTIME_BLOB / LFC_RUNTIME_BLOB (dynamic top-down placement)
  *   RELRO padding (untouched by crt0 .bss zeroing):
  *     0x0a3eda20               : VT_DRS_SCALE_RVA    (  4 B, live DRS render scale)
  *     0x0a3eda30               : FG_RT_CTRL_RVA      ( 16 B, FrameGen live control)
@@ -15,6 +15,7 @@
  *     0x0dc86000               : VT_TC_SHM_RVA       (Timecycle SHM)
  *     0x0dc86300               : VT_CAM_SHM_RVA      (Camera SHM)
  *     0x0dc86900               : FG_RT_CTX_RVA       (FrameGen runtime ctx)
+ *     0x0dc86a00               : LFC_RT_CTX_RVA      (LFC runtime ctx)
  */
 #ifndef OFFSETS_H
 #define OFFSETS_H
@@ -27,6 +28,10 @@
 #define FG_RT_CTX_RVA          0x0dc86900u
 #define FG_TARGET_FT_US_RVA    0x0e3be220ull /* g_TargetFrameTimeUs in eboot.bin */
 #define FG_WEATHER_STATE_RVA   0x0d796d10ull /* CWeather runtime state for telemetry */
+
+/* LFC runtime (src/lfc): behind FrameGen's 256 B ctx, up to the end of the page */
+#define LFC_RT_CTX_RVA         0x0dc86a00u
+#define LFC_RT_CTX_END_RVA     0x0dc87000u
 
 /* Live Dynamic Resolution Scaling (RELRO padding, untouched by crt0) */
 #define VT_DRS_SCALE_RVA       0x0a3eda20u
