@@ -134,7 +134,6 @@ static void push_fg_ctrl_to_game(struct vt_state *st) {
     if (!st->game_attached || !g_io.write_mem) return;
     memset(&ctrl, 0, sizeof(ctrl));
     ctrl.fg_paused = st->cfg.fg ? 0u : 1u;
-    ctrl.fg_lfc    = (st->cfg.fg == 2u) ? 1u : 0u;
     g_io.write_mem((uint32_t)st->game_pid,
                    st->game_base + FG_RT_CTRL_RVA,
                    (const uint8_t *)&ctrl, sizeof(ctrl));

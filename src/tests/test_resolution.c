@@ -110,7 +110,7 @@ int main(void) {
         assert(vt_config_set_kv(&cfg, "drs", "40") == 0 && cfg.drs == 40u);
         assert(vt_config_set_kv(&cfg, "preset", "15") == 0 && cfg.preset == 15u);
         assert(vt_config_set_kv(&cfg, "preset", "99") == 0 && cfg.preset == 0u);
-        assert(vt_config_set_kv(&cfg, "fg", "2") == 0 && cfg.fg == 2u);
+        assert(vt_config_set_kv(&cfg, "fg", "2") == 0 && cfg.fg == 0u && cfg.lfc == 1u); /* v2.0.0's VRR LFC */
         assert(vt_config_set_kv(&cfg, "fg", "1") == 0 && cfg.fg == 1u);
         assert(vt_config_set_kv(&cfg, "lfc", "7") == 0 && cfg.lfc == 1u);
         assert(vt_config_set_kv(&cfg, "daemon", "1") == 0);

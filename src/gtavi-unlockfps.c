@@ -435,7 +435,7 @@ static void format_opt_flags(char *buf, size_t sz, int hz_active, int fg_active)
     if (g_cfg.base_highres)
         len += (size_t)snprintf(buf + len, sz - len, ", BaseHR");
     if (fg_active)
-        len += (size_t)snprintf(buf + len, sz - len, g_cfg.fg == 2u ? ", VRR-LFC" : ", FrameGen");
+        len += (size_t)snprintf(buf + len, sz - len, ", FrameGen");
     else if (g_cfg.lfc && hz_active == 1)
         len += (size_t)snprintf(buf + len, sz - len, ", VRR-LFC");
     if (g_cfg.weather_fix)
