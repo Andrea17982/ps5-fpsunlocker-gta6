@@ -217,6 +217,7 @@ static const uint32_t POOL_RVAS[10] = {
 /* Live globals polled by SetFlipRate & fwTimer: */
 #define G_TARGET_FRAMETIME_US_RVA 0xe3be220u /* uint32_t: 1000000 / fps */
 #define G_REQUESTED_FRAMELOCK_RVA 0xe7bbb08u /* uint8_t:  0xff = auto   */
+#define G_APPLIED_FRAMELOCK_RVA   0xe3bf2d4u /* uint32_t: frame lock last applied (SetFlipRate arg + 1) */
 #define G_MIN_FRAME_SEC_RVA       0xabab49cu /* float: fwTimer min dt   */
 #define G_TARGET_FRAME_SEC_RVA    0xabab4a0u /* float: fwTimer floor dt */
 #define G_MOTION_BLUR_RVA         0xc62c3ecu /* uint8_t: MotionBlur     */
@@ -291,6 +292,7 @@ static const uint8_t __attribute__((unused)) FORCE120_CAVE[111] = {
  *   - Writable struct fg_rt_ctx in .bss at 0xdc86900 (256 bytes, inside 0xdc86000..0xdc86fff) */
 #define VO_REG_BUFS2_GOT_RVA    0xa3eaa28u
 #define VO_SUBMIT_FLIP_GOT_RVA  0xa3eaa70u
+#define VO_GET_FLIP_STATUS_GOT_RVA 0xa3eaa78u
 #define VO_SET_FLIP_RATE_GOT_RVA 0xa3eaab8u
 #define AGC_COMPUTE_GOT_RVA     0xa3eb488u /* libSceAgcDriver async compute submit GOT slot */
 #define TAA2U_EXEC_VTABLE_RVA   0x0a34c548u

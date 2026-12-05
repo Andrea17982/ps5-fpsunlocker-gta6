@@ -16,7 +16,7 @@
 
 static uint32_t g_fg_cave_rva = 0u;
 
-static int patch_fg_blob_cave_rva(uint8_t *blob, size_t len, uint32_t cave_rva) {
+int patch_fg_blob_cave_rva(uint8_t *blob, size_t len, uint32_t cave_rva) {
     uint8_t pat[4], rep[4];
     size_t i;
     int patched = 0;
@@ -33,7 +33,7 @@ static int patch_fg_blob_cave_rva(uint8_t *blob, size_t len, uint32_t cave_rva) 
     return patched;
 }
 
-static int find_clean_fg_cave(uint32_t pid, uint64_t base, size_t blob_sz, uint32_t *out_rva) {
+int find_clean_fg_cave(uint32_t pid, uint64_t base, size_t blob_sz, uint32_t *out_rva) {
     uint8_t tail[FG_RT_CAVE_END_RVA - FG_RT_CAVE_MIN_RVA];
     size_t tail_sz = sizeof(tail);
     size_t off;
@@ -64,6 +64,18 @@ static int find_clean_fg_cave(uint32_t pid, uint64_t base, size_t blob_sz, uint3
             break;
         off -= 0x40u;
     }
+    return 0;
+}
+
+uint64_t fg_runtime_cave_va(uint32_t pid, uint64_t base) {
+    uint64_t reg = 0, flip = 0;
+
+    if (proc_read(pid, base + VO_REG_BUFS2_GOT_RVA, (uint8_t *)&reg, 8) ||
+        proc_read(pid, base + VO_SUBMIT_FLIP_GOT_RVA, (uint8_t *)&flip, 8))
+        return 0;
+    if (reg >= base + FG_RT_CAVE_MIN_RVA && reg < base + FG_RT_CAVE_END_RVA &&
+        flip == reg - FG_ENTRY_REG_BUFS2 + FG_ENTRY_SUBMIT_FLIP)
+        return reg - FG_ENTRY_REG_BUFS2;
     return 0;
 }
 

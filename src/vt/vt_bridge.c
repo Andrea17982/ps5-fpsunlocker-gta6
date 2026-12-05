@@ -7,6 +7,7 @@
 #include "vt_mediatile.h"
 #include "vt_timecycle.h"
 #include "fg_runtime.h"
+#include "lfc_runtime.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -138,7 +139,6 @@ static void push_fg_ctrl_to_game(struct vt_state *st) {
     if (!st->game_attached || !g_io.write_mem) return;
     memset(&ctrl, 0, sizeof(ctrl));
     ctrl.fg_paused = st->cfg.fg ? 0u : 1u;
-    ctrl.fg_lfc    = (st->cfg.fg == 2u) ? 1u : 0u;
     g_io.write_mem((uint32_t)st->game_pid,
                    st->game_base + FG_RT_CTRL_RVA,
                    (const uint8_t *)&ctrl, sizeof(ctrl));
@@ -173,6 +173,7 @@ int vt_bridge_init(const struct vt_bridge_io *io, struct vt_config *out_cfg,
     char ip[64];
     if (io) g_io = *io;
     memset(&g_st, 0, sizeof(g_st));
+    g_st.lfc_rate           = -1;
     g_st.auto_lod           = 1.00f;
     g_st.on_live_update     = on_live_update_cb;
     g_st.on_camera_update   = on_camera_update_cb;
@@ -258,6 +259,8 @@ void vt_bridge_detach(void) {
     g_st.fg_avg_dt_us  = 0u;
     g_st.fg_rate       = 0u;
     g_st.fg_reg_state  = 0u;
+    g_st.lfc_rate      = -1;
+    g_st.lfc_changes   = 0u;
     g_st.hz120_active  = 0;
     g_st.fg_cave_conflict = 0;
     g_st.title_id[0]   = '\0';
@@ -343,6 +346,18 @@ void vt_bridge_poll(int timeout_ms) {
             g_st.fg_avg_dt_us = fctx.avg_dt_us;
             g_st.fg_rate      = (uint32_t)fctx.game_flip_rate;
             g_st.fg_reg_state = fctx.reg_state;
+        }
+    }
+
+    /* Sample live LFC telemetry from LFC_RT_CTX_RVA if active */
+    {
+        struct lfc_rt_ctx lctx;
+        g_st.lfc_rate = -1;
+        if (g_io.read_mem((uint32_t)g_st.game_pid, g_st.game_base + LFC_RT_CTX_RVA,
+                          (uint8_t *)&lctx, sizeof(lctx)) == 0 &&
+            lctx.flips != 0u && !lctx.off) {
+            g_st.lfc_rate    = lctx.held_rate >= 0 ? lctx.held_rate : lctx.game_flip_rate;
+            g_st.lfc_changes = lctx.rate_changes;
         }
     }
 }

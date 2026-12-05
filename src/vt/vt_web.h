@@ -24,6 +24,9 @@ struct vt_state {
     uint32_t              fg_avg_dt_us;
     uint32_t              fg_rate;
     uint32_t              fg_reg_state;
+    /* Live LFC telemetry sampled from LFC_RT_CTX_RVA */
+    int32_t               lfc_rate;         /* flip rate in effect, -1 = runtime not active */
+    uint32_t              lfc_changes;      /* flip rate changes it has made */
     /* Console hardware, thermal & compatibility telemetry */
     int                   cpu_temp_c;
     int                   soc_temp_c;
