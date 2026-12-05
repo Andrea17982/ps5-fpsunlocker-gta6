@@ -126,6 +126,11 @@ static void on_camera_update_cb(struct vt_state *st) {
 }
 
 static void on_lod_lock_update_cb(struct vt_state *st) {
+    /* keep the switches in the config file, or they are off again after a restart (#67) */
+    st->cfg.lod_lock     = st->lod_lock;
+    st->cfg.sky_fix      = st->sky_fix;
+    st->cfg.quality_lock = st->quality_lock;
+    vt_config_save(&st->cfg, VT_CONFIG_PATH);
     apply_antidowngrade_to_game(st);
 }
 
@@ -182,6 +187,9 @@ int vt_bridge_init(const struct vt_bridge_io *io, struct vt_config *out_cfg,
         }
         vt_config_save(&g_st.cfg, VT_CONFIG_PATH);
     }
+    g_st.lod_lock     = g_st.cfg.lod_lock; /* the saved Anti-Downgrade switches (#67) */
+    g_st.sky_fix      = g_st.cfg.sky_fix;
+    g_st.quality_lock = g_st.cfg.quality_lock;
     vt_sliders_from_preset(&g_st.sliders, g_st.cfg.preset);
     vt_build_shm(&g_st.shm, g_st.cfg.preset, &g_st.sliders, g_st.auto_lod);
     vt_camera_defaults(&g_st.cam);
@@ -361,6 +369,9 @@ void vt_bridge_shutdown(void) {
 
 void vt_bridge_reload_config(void) {
     vt_config_load(&g_st.cfg, VT_CONFIG_PATH);
+    g_st.lod_lock     = g_st.cfg.lod_lock;
+    g_st.sky_fix      = g_st.cfg.sky_fix;
+    g_st.quality_lock = g_st.cfg.quality_lock;
 }
 
 const struct vt_config *vt_bridge_config(void) {
