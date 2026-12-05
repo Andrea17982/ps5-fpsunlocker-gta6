@@ -37,6 +37,11 @@ struct vt_config {
     uint32_t preset;          /* 0..15 (default 0 = Stock) */
     uint32_t auto_fps;        /* 0 = off, 40 or 60 = dynamic LOD target */
     uint32_t drs;             /* 0 = off, 30/40/60 = Dynamic Resolution target */
+
+    /* Anti-Downgrade switches (saved so they survive a restart, #67) */
+    uint32_t lod_lock;        /* 0/1 */
+    uint32_t sky_fix;         /* 0/1: Sky & Side Darkening Fix */
+    uint32_t quality_lock;    /* 0/1 */
 };
 
 void vt_config_defaults(struct vt_config *cfg);
