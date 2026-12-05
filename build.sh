@@ -3,5 +3,6 @@
 set -e
 cd "$(dirname "$0")"
 docker build -t gtavi-ps5-sdk .
-docker run --rm --platform=linux/amd64 -v "$PWD/src:/work" gtavi-ps5-sdk make
+# the whole repo: src/Makefile embeds ../ui/index.html (the Web UI)
+docker run --rm --platform=linux/amd64 -v "$PWD:/repo" -w /repo/src gtavi-ps5-sdk make
 ls -la src/*.elf
