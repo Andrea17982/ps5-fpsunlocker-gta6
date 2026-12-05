@@ -64,8 +64,12 @@ void vt_config_clamp(struct vt_config *cfg) {
     cfg->low_bvh     = cfg->low_bvh ? 1u : 0u;
     cfg->motion_blur = cfg->motion_blur ? 1u : 0u;
     cfg->close_fix   = cfg->close_fix ? 1u : 0u;
-    if (cfg->weather_fix > 5u) cfg->weather_fix = 1u;
-    if (cfg->fg > 2u) cfg->fg = 2u;
+    if (cfg->weather_fix > 5u) cfg->weather_fix = 5u;
+    if (cfg->fg > 1u) { /* fg=2 was VRR LFC in v2.0.0: that is lfc=1 now */
+        cfg->fg  = 0u;
+        cfg->lfc = 1u;
+    }
+    cfg->lfc = cfg->lfc ? 1u : 0u;
     cfg->lfc = cfg->lfc ? 1u : 0u;
 
     if (cfg->web_port < 1024u || cfg->web_port > 65535u)
