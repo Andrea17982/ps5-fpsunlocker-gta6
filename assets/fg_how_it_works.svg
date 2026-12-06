@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#090c15"/>
+      <stop offset="55%" stop-color="#0f1526"/>
+      <stop offset="100%" stop-color="#171026"/>
+    </linearGradient>
+    <linearGradient id="accentBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff3b9a"/>
+      <stop offset="50%" stop-color="#ff8a2b"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="fgCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff3b9a" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#ff8a2b" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="realCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="stockCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#64748b" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#334155" stop-opacity="0.16"/>
+    </linearGradient>
+    <filter id="glowPink" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="glowCyan" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#ffffff" stroke-opacity="0.03" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="620" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="620" rx="18" fill="url(#grid)"/>
+  <rect x="0" y="0" width="1200" height="4" rx="2" fill="url(#accentBar)"/>
+
+  <!-- Header -->
+  <text x="600" y="54" text-anchor="middle" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="26" font-weight="800" letter-spacing="1.8">HOW VICETUNER FRAME GENERATION WORKS</text>
+  <text x="600" y="80" text-anchor="middle" fill="#22d3ee" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600" letter-spacing="2.2">100% NATIVE PS5 GPU COMPUTE  •  ZERO HOLDBACK LATENCY  •  ~32 MB RAM</text>
+
+  <!-- Track 1: Stock 30 FPS -->
+  <rect x="44" y="106" width="1112" height="140" rx="14" fill="#0d1220" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="64" y="122" width="196" height="24" rx="6" fill="#1e293b"/>
+  <text x="162" y="138" text-anchor="middle" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" letter-spacing="1">STOCK 30 FPS @ 60 Hz</text>
+  <text x="1132" y="138" text-anchor="end" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600">33.3 ms frame interval  •  ~115–135 ms visual latency</text>
+
+  <!-- Stock timeline axis (only in the gap between cards) -->
+  <line x1="252" y1="196" x2="680" y2="196" stroke="#334155" stroke-width="2" stroke-dasharray="6 6"/>
+  <line x1="876" y1="196" x2="1130" y2="196" stroke="#334155" stroke-width="2" stroke-dasharray="6 6"/>
+
+  <!-- Stock Frame N (0 ms) -->
+  <rect x="70" y="160" width="176" height="68" rx="10" fill="url(#stockCard)" stroke="#64748b" stroke-width="1.5"/>
+  <text x="158" y="189" text-anchor="middle" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="700">REAL FRAME N</text>
+  <text x="158" y="211" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">0.0 ms</text>
+
+  <!-- Stock Gap indicator -->
+  <text x="466" y="188" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600">← 33.3 ms wait (no new motion) →</text>
+
+  <!-- Stock Frame N+1 (33.3 ms) -->
+  <rect x="686" y="160" width="184" height="68" rx="10" fill="url(#stockCard)" stroke="#64748b" stroke-width="1.5"/>
+  <text x="778" y="189" text-anchor="middle" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="700">REAL FRAME N+1</text>
+  <text x="778" y="211" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">33.3 ms</text>
+
+  <!-- Track 2: ViceTuner 40 -> 80 FPS -->
+  <rect x="44" y="266" width="1112" height="248" rx="14" fill="#101528" stroke="#2e2447" stroke-width="1.5"/>
+  <rect x="64" y="282" width="258" height="24" rx="6" fill="url(#accentBar)"/>
+  <text x="193" y="298" text-anchor="middle" fill="#090c15" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="800" letter-spacing="0.9">VICETUNER 40 → 80 FPS @ 120 Hz</text>
+  <text x="1132" y="298" text-anchor="end" fill="#ff8a2b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700">12.5 ms smooth cadence  •  ~30–40 ms faster camera response</text>
+
+  <!-- ViceTuner timeline cards (no line cutting through translucent cards) -->
+
+  <!-- Card 1: REAL N (0 ms) -->
+  <rect x="70" y="322" width="188" height="72" rx="10" fill="url(#realCard)" stroke="#22d3ee" stroke-width="2" filter="url(#glowCyan)"/>
+  <text x="164" y="352" text-anchor="middle" fill="#ecfeff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="15" font-weight="800">REAL FRAME N</text>
+  <text x="164" y="374" text-anchor="middle" fill="#22d3ee" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700">0.0 ms • instant flip</text>
+
+  <!-- Arrow 1 -->
+  <path d="M 262 358 L 288 358" stroke="#ff3b9a" stroke-width="2.5"/>
+  <polygon points="288,353 298,358 288,363" fill="#ff3b9a"/>
+
+  <!-- Card 2: FG N+0.5 (12.5 ms) -->
+  <rect x="302" y="322" width="194" height="72" rx="10" fill="url(#fgCard)" stroke="#ff3b9a" stroke-width="2" filter="url(#glowPink)"/>
+  <text x="399" y="352" text-anchor="middle" fill="#fff1f7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="15" font-weight="800">FG FRAME N+0.5</text>
+  <text x="399" y="374" text-anchor="middle" fill="#ff8a2b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700">12.5 ms • GPU + ATW</text>
+
+  <!-- Arrow 2 -->
+  <path d="M 500 358 L 526 358" stroke="#22d3ee" stroke-width="2.5"/>
+  <polygon points="526,353 536,358 526,363" fill="#22d3ee"/>
+
+  <!-- Card 3: REAL N+1 (25.0 ms) -->
+  <rect x="540" y="322" width="188" height="72" rx="10" fill="url(#realCard)" stroke="#22d3ee" stroke-width="2"/>
+  <text x="634" y="352" text-anchor="middle" fill="#ecfeff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="15" font-weight="800">REAL FRAME N+1</text>
+  <text x="634" y="374" text-anchor="middle" fill="#22d3ee" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700">25.0 ms • instant flip</text>
+
+  <!-- Arrow 3 -->
+  <path d="M 732 358 L 758 358" stroke="#ff3b9a" stroke-width="2.5"/>
+  <polygon points="758,353 768,358 758,363" fill="#ff3b9a"/>
+
+  <!-- Card 4: FG N+1.5 (37.5 ms) -->
+  <rect x="772" y="322" width="194" height="72" rx="10" fill="url(#fgCard)" stroke="#ff3b9a" stroke-width="2"/>
+  <text x="869" y="352" text-anchor="middle" fill="#fff1f7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="15" font-weight="800">FG FRAME N+1.5</text>
+  <text x="869" y="374" text-anchor="middle" fill="#ff8a2b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700">37.5 ms • GPU + ATW</text>
+
+  <!-- Arrow 4 -->
+  <path d="M 970 358 L 994 358" stroke="#22d3ee" stroke-width="2.5"/>
+  <polygon points="994,353 1004,358 994,363" fill="#22d3ee"/>
+
+  <!-- Card 5: REAL N+2 (50.0 ms) -->
+  <rect x="1008" y="322" width="122" height="72" rx="10" fill="url(#realCard)" stroke="#22d3ee" stroke-width="1.5" opacity="0.85"/>
+  <text x="1069" y="352" text-anchor="middle" fill="#ecfeff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="800">REAL N+2</text>
+  <text x="1069" y="374" text-anchor="middle" fill="#22d3ee" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">50.0 ms</text>
+
+  <!-- Pipeline explanation box inside Track 2 -->
+  <rect x="70" y="416" width="1060" height="78" rx="10" fill="#090d18" stroke="#27324d" stroke-width="1.2"/>
+  <text x="92" y="443" fill="#ff3b9a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="800" letter-spacing="0.8">FLIP-SYNCED ASYNC COMPUTE PIPELINE (OBERON GFX1013)</text>
+  <text x="92" y="467" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13">1. Real Frame N hits HDMI  →  2. Async Compute warps Frame N forward (+0.5 × MV) using Depth &amp; 2×2 Anti-Ghosting Clamp  →  3. Live DualSense ATW</text>
+  <text x="92" y="485" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12.5">nudges background pixels with the latest right-stick delta (-8 to 12.5 ms camera latency) while keeping characters, hair &amp; HUD locked.</text>
+
+  <!-- Bottom 4 feature pills -->
+  <rect x="44"  y="538" width="266" height="48" rx="10" fill="#13192b" stroke="#22d3ee" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="177" y="567" text-anchor="middle" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700">Forward Extrapolation (0 ms hold)</text>
+
+  <rect x="326" y="538" width="266" height="48" rx="10" fill="#13192b" stroke="#ff3b9a" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="459" y="567" text-anchor="middle" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700">2×2 Neighborhood Anti-Ghosting</text>
+
+  <rect x="608" y="538" width="266" height="48" rx="10" fill="#13192b" stroke="#ff8a2b" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="741" y="567" text-anchor="middle" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700">Depth-Aware ATW (-8 to 12.5 ms)</text>
+
+  <rect x="890" y="538" width="266" height="48" rx="10" fill="#13192b" stroke="#8b5cf6" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="1023" y="567" text-anchor="middle" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700">Native HDR &amp; SDR  •  ~32 MB RAM</text>
+</svg>

@@ -2,6 +2,14 @@
   <img src="assets/banner.jpg" alt="ViceTuner — GTA VI FPS Unlocker, Frame Generation, PS5 ReShade & Live Tuner" width="100%" />
 </p>
 
+<p align="center">
+  <a href="https://github.com/HSgod/ps5-fpsunlocker-gta6/releases/latest"><img src="https://img.shields.io/github/v/release/HSgod/ps5-fpsunlocker-gta6?style=flat-square&color=ff3b9a&label=version" alt="Latest Version" /></a>
+  <a href="https://github.com/HSgod/ps5-fpsunlocker-gta6/releases"><img src="https://img.shields.io/github/downloads/HSgod/ps5-fpsunlocker-gta6/total?style=flat-square&color=ff8a2b&label=downloads" alt="Total Downloads" /></a>
+  <img src="https://img.shields.io/badge/PS5%20Base%2FSlim%2FPro-jailbroken-22d3ee?style=flat-square" alt="PS5 Base/Slim/Pro jailbroken" />
+  <a href="https://github.com/HSgod/ps5-fpsunlocker-gta6/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HSgod/ps5-fpsunlocker-gta6/build.yml?branch=main&style=flat-square&label=build%20%26%20tests" alt="Build and Tests" /></a>
+  <a href="https://discord.gg/Gv3dtgbc8"><img src="https://img.shields.io/badge/Discord-Join-5865f2?style=flat-square&logo=discord&logoColor=white" alt="Discord" /></a>
+</p>
+
 # ViceTuner *(formerly GTA VI FPS Unlocker)*
 
 An all-in-one `.elf` runtime payload for jailbroken **PlayStation 5** & **PS5 Pro** consoles combining our **GTA VI FPS Unlocker**, native **PS5 GPU Frame Generation & VRR LFC**, **120 Hz auto-negotiation**, **PS5 ReShade**, **Live Camera FOV & 21:9/32:9 Ultrawide**, **Anti-Downgrade toggles**, **Dynamic Weather**, and an embedded **Web UI (`http://<PS5-IP>:6160`)**—all in a single payload, without modifying any game files on disk.
@@ -51,6 +59,10 @@ Settings are stored in `/data/vicetuner/config.txt` *(existing `/data/gtavi-unlo
 Logs are saved to `/data/vicetuner/vicetuner.log`.
 
 ## Frame Generation (Experimental)
+
+<p align="center">
+  <img src="assets/fg_how_it_works.svg" alt="How ViceTuner Frame Generation Works" width="100%" />
+</p>
 
 Enable **`fg=1`** in the Web UI (**Performance** tab) or config file to double your target framerate natively on the PS5 GPU (**30 -> 60 FPS** or **40 -> 80 FPS**).
 
@@ -105,6 +117,6 @@ Every code push automatically runs host unit tests and builds the payload via `.
 * **[S01anum](https://github.com/S01anum)** — flip-rate VRR LFC (`lfc=1`) implementation and scheduler tests ([PR #69](https://github.com/HSgod/ps5-fpsunlocker-gta6/pull/69)).
 * **[Andrea17982](https://github.com/Andrea17982)** — Anti-Downgrade config persistence, Docker `build.sh` fix, and `.rodata`-based Sky & Side Darkening Fix ([PR #70](https://github.com/HSgod/ps5-fpsunlocker-gta6/pull/70), [PR #71](https://github.com/HSgod/ps5-fpsunlocker-gta6/pull/71), [PR #74](https://github.com/HSgod/ps5-fpsunlocker-gta6/pull/74)).
 * **[CaiMiao](https://github.com/CaiMiao)** — moving daemon `PID_PATH` to `/system_tmp` ([PR #63](https://github.com/HSgod/ps5-fpsunlocker-gta6/pull/63)).
-* **Criminai** — additional `fwTimer` / region offsets referenced from the XML patch.
+* **[TheaCriminal](https://github.com/TheaCriminal)** — additional `fwTimer` / region offsets referenced from the XML patch.
 * **[Eizovoid](https://github.com/Eizovoid/gta-vi-ps5-patches)** — root-cause lead for the `CE-108255-1` close-game error (reimplemented here as a full `SPACECHECK00.dat` probe bypass).
 * **[illusionyy](https://github.com/illusionyy/ps-patch-system)** — original HDMI 120 Hz output negotiation method (`sceVideoOutIsOutputSupported` / `sceVideoOutConfigureOutput` mode `15`), rewritten here as a fast direct-GOT hook with automatic 60 Hz fallback.
