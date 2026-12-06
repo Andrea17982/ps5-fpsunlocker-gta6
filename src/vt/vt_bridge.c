@@ -68,10 +68,6 @@ static void apply_antidowngrade_to_game(struct vt_state *st) {
     if (!st->game_attached || !g_io.write_mem) return;
     uint32_t pid = (uint32_t)st->game_pid;
     uint64_t base = st->game_base;
-    if (st->sky_fix) {
-        static const float sky_const[8] = { 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
-        g_io.write_mem(pid, base + VT_SKY_CONST_RVA, (const uint8_t *)sky_const, sizeof(sky_const));
-    }
     apply_patch_group(pid, base, VT_SKY_FIX_SITES, VT_SKY_FIX_COUNT, (int)st->sky_fix);
     apply_patch_group(pid, base, VT_LOD_LOCK_SITES, VT_LOD_LOCK_COUNT, (int)st->lod_lock);
     apply_patch_group(pid, base, VT_QUALITY_LOCK_SITES, VT_QUALITY_LOCK_COUNT, (int)st->quality_lock);

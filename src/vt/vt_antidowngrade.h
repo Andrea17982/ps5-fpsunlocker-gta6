@@ -16,7 +16,6 @@ struct vt_patch_site {
     uint8_t  patched[10];
 };
 
-#define VT_SKY_CONST_RVA      0xdc86700u /* 32B in .bss: {1,1,1,1, 0,0,0,0} */
 #define VT_SKY_FIX_COUNT      5u
 #define VT_LOD_LOCK_COUNT     13u
 #define VT_QUALITY_LOCK_COUNT 23u
