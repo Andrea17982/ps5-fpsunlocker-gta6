@@ -17,6 +17,7 @@ unsigned long elapsed_ms(void);
 void ps5_log_open(const char *log_dir, const char *log_path);
 void ps5_sys_cleanup(void);
 void notify(const char *fmt, ...);
+void notify_raw(const char *fmt, ...);
 
 int  lock_instance(const char *proc_name, uint16_t lock_port, int *replaced);
 int  eboot_base(uint32_t pid, uint64_t *base);

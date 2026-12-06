@@ -1,9 +1,10 @@
 /* lfc_runtime.h -- shared ABI between the payload and the injected
  * position-independent low-framerate-compensation runtime (lfc_runtime.c).
  *
- * The blob goes into the same relocatable .text tail cave range as the Frame
- * Generation runtime and uses its base-discovery scheme (FG_RT_CAVE_MAGIC); its
- * memory is a slot of its own (offsets.h). */
+ * The blob goes into any clean 64-bit PF_X cave (private app0 PRX .text tail
+ * or eboot.bin .text tail fallback) and uses the same XOM-safe 64-bit base
+ * discovery scheme (FG_RT_BASE_MAGIC) as FrameGen; its memory is a slot of its
+ * own (offsets.h). */
 #pragma once
 #include <stdint.h>
 #include "fg_runtime.h"

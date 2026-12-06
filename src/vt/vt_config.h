@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define VT_VERSION      "2.0.0"
+#define VT_VERSION      "2.1.0"
 #define VT_DATA_DIR     "/data/vicetuner"
 #define VT_CONFIG_PATH  "/data/vicetuner/config.txt"
 #define VT_LEGACY_PATH  "/data/gtavi-unlockfps/fps.txt"
@@ -29,7 +29,7 @@ struct vt_config {
     uint32_t low_bvh;         /* 0/1 */
     uint32_t motion_blur;     /* 0/1 (default 1) */
     uint32_t close_fix;       /* 0/1 (default 1) */
-    uint32_t weather_fix;     /* 0/1 (default 0) */
+    uint32_t weather_fix;     /* 0=off, 1=auto(chapter), 2=winter, 3=spring, 4=summer, 5=autumn */
     uint32_t fg;              /* 0 = off, 1 = FrameGen (2, v2.0.0's VRR LFC, is read as lfc=1) */
     uint32_t lfc;             /* 0/1: VRR LFC by flip rate on 120 Hz VRR; steps aside for FrameGen */
 
@@ -43,6 +43,11 @@ struct vt_config {
     uint32_t lod_lock;        /* 0/1 */
     uint32_t sky_fix;         /* 0/1: Sky & Side Darkening Fix */
     uint32_t quality_lock;    /* 0/1 */
+
+    /* Persistent post-FX toggles (0/1) */
+    uint32_t no_vignette;     /* 0/1 */
+    uint32_t no_grain;        /* 0/1 */
+    uint32_t no_ca;           /* 0/1: chromatic aberration */
 };
 
 void vt_config_defaults(struct vt_config *cfg);

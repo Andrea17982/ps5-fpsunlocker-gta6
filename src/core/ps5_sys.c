@@ -92,7 +92,7 @@ static void send_notification(const char *prefix, const char *fmt, va_list ap) {
     notify_request_t req;
     memset(&req, 0, sizeof(req));
     int plen = snprintf(req.message, sizeof(req.message), "%s", prefix);
-    if (plen > 0 && (size_t)plen < sizeof(req.message))
+    if (plen >= 0 && (size_t)plen < sizeof(req.message))
         vsnprintf(req.message + plen, sizeof(req.message) - (size_t)plen, fmt, ap);
     logmsg("NOTE", "%s", req.message);
 #ifndef HOST_TEST
@@ -104,6 +104,13 @@ void notify(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     send_notification("ViceTuner: ", fmt, ap);
+    va_end(ap);
+}
+
+void notify_raw(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    send_notification("", fmt, ap);
     va_end(ap);
 }
 

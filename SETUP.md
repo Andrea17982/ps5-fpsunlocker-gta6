@@ -27,6 +27,12 @@ fg=0
 lfc=0
 preset=0
 drs=0
+lod_lock=0
+sky_fix=0
+quality_lock=0
+no_vignette=0
+no_grain=0
+no_ca=0
 ```
 
 ---
@@ -40,7 +46,7 @@ drs=0
 | **`refresh_hz`** | `auto` / `60` / `120` | `auto` | Built-in HDMI 120 Hz negotiation (no `ps-patch-system` needed). **`auto`** and **`120`** enable 120 Hz when supported and fall back to 60 Hz on 60 Hz TVs (load payload **before** launching GTAVI); **`60`** keeps stock 60 Hz. |
 | **`output_res`** | `0` / `1440` / `1080` | `0` | *(Experimental)* Changes output resolution (`0` = 4K, `1440` = 1440p, `1080` = 1080p) instead of upscaling to 4K. |
 | **`motion_blur`** | `0` / `1` | `1` | `[LIVE]` `1` = stock; `0` = disables motion blur for sharper motion (recommended with `fg=1` or `res_pct=50`). |
-| **`fg`** | `0` / `1` | `0` | *(Experimental)* `1` = native PS5 GPU **Frame Generation** (~32 MB RAM, auto HDR & SDR; **HDR OFF / SDR preferred**): use **`fps=40` (`40 -> 80`) on 120 Hz VRR** for cleanest quality and lowest lag, or **`fps=30` (`30 -> 60`) on 60 Hz TVs** (more edge artifacts during fast pans than `40 -> 80`). Must be `1` at boot to register the 3rd buffer; once active, switchable live (`OFF / FrameGen`) in Web UI. |
+| **`fg`** | `0` / `1` | `0` | *(Experimental)* `1` = native PS5 GPU **Frame Generation** (~32 MB RAM, auto HDR & SDR): use **`fps=40` (`40 -> 80`) on 120 Hz** for cleanest quality and lowest lag (disabling VRR on some 120 Hz displays further reduces panel overdrive ghosting), or **`fps=30` (`30 -> 60`) on 60 Hz TVs** (more edge artifacts during fast pans than `40 -> 80`). Allow ~15–20s after entering gameplay for pacing to lock in. Must be `1` at boot to register the 3rd buffer; once active, switchable live (`OFF / FrameGen`) in Web UI. |
 | **`lfc`** | `0` / `1` | `0` | `[LIVE]` **VRR LFC** for 120 Hz VRR displays (`refresh_hz=auto` / `120`): when the frame rate drops below what the `fps` cap can show without judder (~34 FPS with `fps=60`), the console repeats each real frame more often (flip rate), so new frames still appear the moment they are finished: smooth down to ~22 FPS, zero artifacts, no GPU cost or extra RAM. Inactive while FrameGen (`fg=1`) is running. (`fg=2` from a v2.0.0 config is read as `lfc=1`.) |
 
 ### `res_pct` Reference Values (4K Output)
@@ -86,9 +92,16 @@ All options below default to **`0`** and require loading the payload **before** 
 | Option | Values | Default | What it does |
 | --- | --- | --- | --- |
 | **`close_fix`** | `0` / `1` | `1` | Prevents **`CE-108255-1`** when closing the game (`1` = enabled by default). |
-| **`weather_fix`** | `0` / `1` | `0` | `[LIVE]` Unlocks all **181 native weather cycles** (`0xd7970a8`) in the cycle selector (`0x14e7421` + `0x14e749f`) with zero code cave and no artificial timers. |
+| **`weather_fix`** | `0`–`5` | `0` | `[LIVE]` Chapter-aware **Dynamic Weather** controller: `1` = `Auto (Chapter)`, `2` = `Foggy Cycle`, `3` = `Rainy Cycle`, `4` = `Sunny Cycle`, `5` = `Stormy Cycle`. Switches the active seasonal weather cycle, so weather changes **gradually over a few minutes** rather than instantaneously. |
 | **`preset`** | `0`–`15` | `0` | Startup Timecycle ReShade preset (`0` = Stock, `1`–`15` = ViceTuner visual profiles). |
 | **`drs`** | `0` / `30` / `40` / `60` | `0` | `[LIVE]` Dynamic Resolution Scaling (`TAA2U` & `PSSR`) — smoothly lowers internal render `%` within the boot VRAM ceiling (down to `45%`) to hold the target FPS; requires `res_pct > 0`. |
+| **`lod_lock`** | `0` / `1` | `0` | `[LIVE]` Anti-Downgrade: prevents dynamic LOD distance drops during fast movement. |
+| **`sky_fix`** | `0` / `1` | `0` | `[LIVE]` Anti-Downgrade: prevents sky/cloud quality downgrades in heavy scenes. |
+| **`quality_lock`** | `0` / `1` | `0` | `[LIVE]` Anti-Downgrade: locks Action-Mode quality budget so the engine doesn't scale down effects. |
+| **`no_vignette`** | `0` / `1` | `0` | `[LIVE]` ReShade PostFX: disables dark vignette around screen edges. |
+| **`no_grain`** | `0` / `1` | `0` | `[LIVE]` ReShade PostFX: disables film grain noise. |
+| **`no_ca`** | `0` / `1` | `0` | `[LIVE]` ReShade PostFX: disables chromatic aberration RGB edge fringing. |
+| **`web_port`** | `1024`–`65535` | `6160` | TCP port for the built-in ViceTuner Web UI (`http://<PS5-IP>:<web_port>`). |
 
 ---
 

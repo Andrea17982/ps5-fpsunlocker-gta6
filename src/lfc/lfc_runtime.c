@@ -45,15 +45,12 @@ __asm__(
     ".previous\n"
 );
 
-/* Same XOM-safe base discovery as fg_runtime.c: the payload patches the imm32
- * with the RVA of the cave the blob was written to. */
+/* Same XOM-safe 64-bit base discovery as fg_runtime.c: the payload patches the
+ * imm64 with eboot.bin's map base so this blob can run from any 64-bit PF_X cave. */
 static __attribute__((noinline)) struct lfc_rt_ctx *lfc_ctx(void) {
-    uintptr_t cave_va;
-    uint64_t cave_rva;
-    __asm__("lea lfc_entry_table(%%rip), %0\n\t"
-            "movl $" STR(FG_RT_CAVE_MAGIC) ", %k1"
-            : "=r"(cave_va), "=r"(cave_rva));
-    return (struct lfc_rt_ctx *)(cave_va - cave_rva + (uint64_t)LFC_RT_CTX_RVA);
+    uintptr_t base;
+    __asm__("movabsq $" FG_RT_BASE_MAGIC_ASM ", %0" : "=r"(base));
+    return (struct lfc_rt_ctx *)(base + (uint64_t)LFC_RT_CTX_RVA);
 }
 
 /* The fields of the ctx that two threads of the game, or the game and the payload,

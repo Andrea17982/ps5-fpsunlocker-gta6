@@ -34,6 +34,9 @@ void vt_config_defaults(struct vt_config *cfg) {
     cfg->lod_lock        = 0u;
     cfg->sky_fix         = 0u;
     cfg->quality_lock    = 0u;
+    cfg->no_vignette     = 0u;
+    cfg->no_grain        = 0u;
+    cfg->no_ca           = 0u;
 }
 
 void vt_config_clamp(struct vt_config *cfg) {
@@ -67,7 +70,7 @@ void vt_config_clamp(struct vt_config *cfg) {
     cfg->low_bvh     = cfg->low_bvh ? 1u : 0u;
     cfg->motion_blur = cfg->motion_blur ? 1u : 0u;
     cfg->close_fix   = cfg->close_fix ? 1u : 0u;
-    cfg->weather_fix = cfg->weather_fix ? 1u : 0u;
+    if (cfg->weather_fix > 5u) cfg->weather_fix = 1u;
     if (cfg->fg > 1u) { /* fg=2 was VRR LFC in v2.0.0: that is lfc=1 now */
         cfg->fg  = 0u;
         cfg->lfc = 1u;
@@ -85,6 +88,9 @@ void vt_config_clamp(struct vt_config *cfg) {
     cfg->lod_lock     = cfg->lod_lock ? 1u : 0u;
     cfg->sky_fix      = cfg->sky_fix ? 1u : 0u;
     cfg->quality_lock = cfg->quality_lock ? 1u : 0u;
+    cfg->no_vignette  = cfg->no_vignette ? 1u : 0u;
+    cfg->no_grain     = cfg->no_grain ? 1u : 0u;
+    cfg->no_ca        = cfg->no_ca ? 1u : 0u;
 }
 
 static char *trim_ws(char *s) {
@@ -128,6 +134,9 @@ int vt_config_set_kv(struct vt_config *cfg, const char *key, const char *val) {
     else if (strcmp(key, "lod_lock") == 0)        cfg->lod_lock = (uint32_t)v;
     else if (strcmp(key, "sky_fix") == 0)         cfg->sky_fix = (uint32_t)v;
     else if (strcmp(key, "quality_lock") == 0)    cfg->quality_lock = (uint32_t)v;
+    else if (strcmp(key, "no_vignette") == 0)     cfg->no_vignette = (uint32_t)v;
+    else if (strcmp(key, "no_grain") == 0)        cfg->no_grain = (uint32_t)v;
+    else if (strcmp(key, "no_ca") == 0)           cfg->no_ca = (uint32_t)v;
     else return -1;
 
     vt_config_clamp(cfg);
@@ -187,14 +196,18 @@ int vt_config_save(const struct vt_config *cfg, const char *path) {
         "drs=%u\n"
         "lod_lock=%u\n"
         "sky_fix=%u\n"
-        "quality_lock=%u\n",
+        "quality_lock=%u\n"
+        "no_vignette=%u\n"
+        "no_grain=%u\n"
+        "no_ca=%u\n",
         cfg->fps, cfg->res_pct, hz_s, cfg->output_res,
         cfg->motion_blur, cfg->pro_highres, cfg->pro_rt_half, cfg->pro_taa2u,
         cfg->low_shadows, cfg->low_reflections, cfg->low_volumetric,
         cfg->lod_scale, cfg->low_bvh, cfg->base_highres,
         cfg->close_fix, cfg->weather_fix, cfg->fg, cfg->lfc,
         cfg->web_port, cfg->preset, cfg->auto_fps, cfg->drs,
-        cfg->lod_lock, cfg->sky_fix, cfg->quality_lock);
+        cfg->lod_lock, cfg->sky_fix, cfg->quality_lock,
+        cfg->no_vignette, cfg->no_grain, cfg->no_ca);
 
     fclose(f);
     return 0;
@@ -208,12 +221,14 @@ int vt_config_to_json(const struct vt_config *cfg, char *buf, size_t cap) {
         "\"lod_scale\":%u,\"low_bvh\":%u,\"motion_blur\":%u,\"close_fix\":%u,"
         "\"weather_fix\":%u,\"fg\":%u,\"lfc\":%u,"
         "\"web_port\":%u,\"preset\":%u,\"auto_fps\":%u,\"drs\":%u,"
-        "\"lod_lock\":%u,\"sky_fix\":%u,\"quality_lock\":%u}",
+        "\"lod_lock\":%u,\"sky_fix\":%u,\"quality_lock\":%u,"
+        "\"no_vignette\":%u,\"no_grain\":%u,\"no_ca\":%u}",
         cfg->fps, cfg->res_pct, cfg->refresh_hz, cfg->output_res,
         cfg->pro_highres, cfg->base_highres, cfg->pro_rt_half, cfg->pro_taa2u,
         cfg->low_shadows, cfg->low_reflections, cfg->low_volumetric,
         cfg->lod_scale, cfg->low_bvh, cfg->motion_blur, cfg->close_fix,
         cfg->weather_fix, cfg->fg, cfg->lfc,
         cfg->web_port, cfg->preset, cfg->auto_fps, cfg->drs,
-        cfg->lod_lock, cfg->sky_fix, cfg->quality_lock);
+        cfg->lod_lock, cfg->sky_fix, cfg->quality_lock,
+        cfg->no_vignette, cfg->no_grain, cfg->no_ca);
 }

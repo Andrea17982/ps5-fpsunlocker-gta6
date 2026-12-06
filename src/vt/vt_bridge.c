@@ -73,6 +73,21 @@ static void apply_antidowngrade_to_game(struct vt_state *st) {
     apply_patch_group(pid, base, VT_QUALITY_LOCK_SITES, VT_QUALITY_LOCK_COUNT, (int)st->quality_lock);
 }
 
+static int vt_cave_clean_or_ours(uint32_t pid, uint64_t addr,
+                                 const uint8_t *want, size_t len) {
+    uint8_t cur[256];
+    size_t i;
+    if (len > sizeof(cur) || !g_io.read_mem || g_io.read_mem(pid, addr, cur, (uint32_t)len))
+        return 0;
+    if (memcmp(cur, want, len) == 0)
+        return 1;
+    for (i = 0; i < len; i++) {
+        if (cur[i] != 0x00 && cur[i] != 0x90 && cur[i] != 0xcc)
+            return 0;
+    }
+    return 1;
+}
+
 static void install_timecycle_hook(struct vt_state *st) {
     uint8_t cur[7];
     uint32_t pid = (uint32_t)st->game_pid;
@@ -85,6 +100,10 @@ static void install_timecycle_hook(struct vt_state *st) {
     }
     if (memcmp(cur, VT_TC_HOOK_ORIG, 7) != 0) {
         if (g_io.log_fn) g_io.log_fn("WARN", "vt: timecycle hook bytes mismatch");
+        return;
+    }
+    if (!vt_cave_clean_or_ours(pid, base + VT_TC_CAVE_RVA, VT_TC_CAVE_BYTES, sizeof(VT_TC_CAVE_BYTES))) {
+        if (g_io.log_fn) g_io.log_fn("WARN", "vt: timecycle cave 0x%x busy (another patch active), skipping", VT_TC_CAVE_RVA);
         return;
     }
     g_io.write_mem(pid, base + VT_TC_SHM_RVA, (const uint8_t *)&st->shm, sizeof(st->shm));
@@ -101,13 +120,21 @@ static void install_camera_hooks(struct vt_state *st) {
     push_camera_to_game(st);
     if (!g_io.read_mem(pid, base + VT_CAM_FOV_RVA, cur, 8) &&
         memcmp(cur, VT_CAM_FOV_ORIG, 8) == 0) {
-        g_io.write_mem(pid, base + VT_CAM_FOV_CAVE_RVA, VT_CAM_FOV_CAVE, sizeof(VT_CAM_FOV_CAVE));
-        g_io.write_mem(pid, base + VT_CAM_FOV_RVA, VT_CAM_FOV_PATCH, 8);
+        if (vt_cave_clean_or_ours(pid, base + VT_CAM_FOV_CAVE_RVA, VT_CAM_FOV_CAVE, sizeof(VT_CAM_FOV_CAVE))) {
+            g_io.write_mem(pid, base + VT_CAM_FOV_CAVE_RVA, VT_CAM_FOV_CAVE, sizeof(VT_CAM_FOV_CAVE));
+            g_io.write_mem(pid, base + VT_CAM_FOV_RVA, VT_CAM_FOV_PATCH, 8);
+        } else if (g_io.log_fn) {
+            g_io.log_fn("WARN", "vt: camera FOV cave 0x%x busy, skipping", VT_CAM_FOV_CAVE_RVA);
+        }
     }
     if (!g_io.read_mem(pid, base + VT_CAM_ASP_RVA, cur, 8) &&
         memcmp(cur, VT_CAM_ASP_ORIG, 8) == 0) {
-        g_io.write_mem(pid, base + VT_CAM_ASP_CAVE_RVA, VT_CAM_ASP_CAVE, sizeof(VT_CAM_ASP_CAVE));
-        g_io.write_mem(pid, base + VT_CAM_ASP_RVA, VT_CAM_ASP_PATCH, 8);
+        if (vt_cave_clean_or_ours(pid, base + VT_CAM_ASP_CAVE_RVA, VT_CAM_ASP_CAVE, sizeof(VT_CAM_ASP_CAVE))) {
+            g_io.write_mem(pid, base + VT_CAM_ASP_CAVE_RVA, VT_CAM_ASP_CAVE, sizeof(VT_CAM_ASP_CAVE));
+            g_io.write_mem(pid, base + VT_CAM_ASP_RVA, VT_CAM_ASP_PATCH, 8);
+        } else if (g_io.log_fn) {
+            g_io.log_fn("WARN", "vt: camera aspect cave 0x%x busy, skipping", VT_CAM_ASP_CAVE_RVA);
+        }
     }
     if (g_io.log_fn) g_io.log_fn("OK", "vt: camera FOV/Aspect hooks installed");
 }
@@ -187,6 +214,9 @@ int vt_bridge_init(const struct vt_bridge_io *io, struct vt_config *out_cfg,
     g_st.sky_fix      = g_st.cfg.sky_fix;
     g_st.quality_lock = g_st.cfg.quality_lock;
     vt_sliders_from_preset(&g_st.sliders, g_st.cfg.preset);
+    g_st.sliders.no_vignette = g_st.cfg.no_vignette ? 1u : 0u;
+    g_st.sliders.no_grain    = g_st.cfg.no_grain ? 1u : 0u;
+    g_st.sliders.no_ca       = g_st.cfg.no_ca ? 1u : 0u;
     vt_build_shm(&g_st.shm, g_st.cfg.preset, &g_st.sliders, g_st.auto_lod);
     vt_camera_defaults(&g_st.cam);
     vt_camera_build_shm(&g_st.cam_shm, &g_st.cam);
@@ -284,6 +314,11 @@ void vt_bridge_poll(int timeout_ms) {
         return;
 
     g_st.shm.frame_count = fc;
+    if (g_last_fc == 0 && fc > 0) {
+        apply_antidowngrade_to_game(&g_st);
+        push_shm_to_game(&g_st);
+        push_camera_to_game(&g_st);
+    }
     if (g_last_fc > 0 && fc >= g_last_fc && dt > 0) {
         g_st.live_fps = (float)(fc - g_last_fc) * 1000.0f / (float)dt;
         if (g_st.cfg.auto_fps == 40u || g_st.cfg.auto_fps == 60u) {
@@ -368,6 +403,11 @@ void vt_bridge_reload_config(void) {
     g_st.lod_lock     = g_st.cfg.lod_lock;
     g_st.sky_fix      = g_st.cfg.sky_fix;
     g_st.quality_lock = g_st.cfg.quality_lock;
+    vt_sliders_from_preset(&g_st.sliders, g_st.cfg.preset);
+    g_st.sliders.no_vignette = g_st.cfg.no_vignette ? 1u : 0u;
+    g_st.sliders.no_grain    = g_st.cfg.no_grain ? 1u : 0u;
+    g_st.sliders.no_ca       = g_st.cfg.no_ca ? 1u : 0u;
+    vt_build_shm(&g_st.shm, g_st.cfg.preset, &g_st.sliders, g_st.auto_lod);
 }
 
 const struct vt_config *vt_bridge_config(void) {

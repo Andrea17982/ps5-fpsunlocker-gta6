@@ -6,7 +6,8 @@
  *     0x08f6a8b0 .. 0x08f6a8da : VT_CAM_FOV_CAVE_RVA ( 43 B, Camera FOV + TAA sync)
  *     0x08f6a8e0 .. 0x08f6a8fb : VT_CAM_ASP_CAVE_RVA ( 28 B, Ultrawide Aspect hook)
  *     0x08f6a900 .. 0x08f6a96e : FORCE120_CAVE_RVA   (111 B, HDMI 120 Hz GOT hook)
- *     0x08f6a970 .. 0x08f6c000 : FG_RUNTIME_BLOB / LFC_RUNTIME_BLOB (dynamic top-down placement)
+ *     0x08f6a970 .. 0x08f6a9b7 : WFIX_CAVE_RVA       ( 72 B, hybrid weather mailbox)
+ *     0x08f6a9c0 .. 0x08f6c000 : Fallback only (FG & LFC prefer private app0 PRX .text tails)
  *   RELRO padding (untouched by crt0 .bss zeroing):
  *     0x0a3eda20               : VT_DRS_SCALE_RVA    (  4 B, live DRS render scale)
  *     0x0a3eda30               : FG_RT_CTRL_RVA      ( 16 B, FrameGen live control)

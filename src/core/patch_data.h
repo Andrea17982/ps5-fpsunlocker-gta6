@@ -228,7 +228,7 @@ static const uint32_t POOL_RVAS[10] = {
  *   - 4-byte status in .bss (0xdc86600): 0 = pending, 1 = 120 Hz active, 2 = 60 Hz fallback */
 #define FORCE120_CAVE_RVA   0x8f6a900u /* preferred .text tail cave (clear of CheatRunner + VT caves) */
 #define FORCE120_CAVE_START 0x8f6a900u /* fallback scan range inside .text tail     */
-#define FORCE120_CAVE_END   0x8f6ab00u
+#define FORCE120_CAVE_END   0x8f6c000u
 #define FORCE120_SYM_RVA    0xa3eda00u
 #define FORCE120_STATUS_RVA 0xdc86600u
 #define FORCE120_GOT_RVA    0xa3eaa00u /* known sceVideoOutOpen GOT slot (01.002.001) */

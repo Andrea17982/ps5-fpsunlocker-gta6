@@ -41,6 +41,10 @@ fg_blend_main:
     v_cvt_f32_u32 v4, v2
     v_cvt_f32_u32 v5, v3
 
+    /* Load ATW background-only right-stick nudge (atw_dx, atw_dy) into freed s2, s3 */
+    s_load_dword s2, s[0:1], 0xc0
+    s_load_dword s3, s[0:1], 0xc8
+
     /* Sample unwarped curr(p) and prev(p) for static HUD/UI & Guard D */
     image_load v[16:19], v[2:3], s[4:11]  dmask:0xf dim:SQ_RSRC_IMG_2D
     image_load v[20:23], v[2:3], s[12:19] dmask:0xf dim:SQ_RSRC_IMG_2D
@@ -144,6 +148,7 @@ fg_blend_main:
     v_mul_f32 v9, v9, v7
 
     /* Reject RAGE -10000 sentinels & NaN (> 400 px); real 4K camera pan reaches ~250 px half-frame */
+    s_waitcnt lgkmcnt(0)
     v_and_b32 v10, s44, v8
     v_and_b32 v11, s44, v9
     v_max_f32 v10, v10, v11
@@ -152,6 +157,19 @@ fg_blend_main:
     v_cmp_nge_f32 vcc, s40, v10         /* true if max(|dx|,|dy|) > 400.0 or NaN */
     v_cndmask_b32 v8, v8, v14, vcc
     v_cndmask_b32 v9, v9, v14, vcc
+
+    /* ATW @ 120 Hz: add delta right-stick nudge (s2, s3) ONLY on background pixels
+     * (depth_ok != 0 && reversed-Z depth(p) < 0.08 -> locks character/hair/foreground). */
+    s_cmp_eq_u32 s42, 0
+    s_cbranch_scc1 .Lno_atw
+    s_mov_b32 s40, 0x3da3d70a           /* 0.08 reversed-Z background cutoff */
+    v_cmp_gt_f32_e64 s[46:47], s40, v15 /* true if depth(p) < 0.08 (background) */
+    s_andn2_b64 s[46:47], s[46:47], vcc /* skip sentinel lanes */
+    v_add_f32 v10, s2, v8
+    v_add_f32 v11, s3, v9
+    v_cndmask_b32_e64 v8, v8, v10, s[46:47]
+    v_cndmask_b32_e64 v9, v9, v11, s[46:47]
+.Lno_atw:
 
     /* Lock truly static HUD/UI pixels (diff_p < 0.002) + HUD zones */
     s_mov_b32 s45, 0x3b03126f           /* 0.002 (blocks exact static HUD without freezing smooth roads/cars/sky) */
@@ -237,8 +255,11 @@ fg_blend_main:
     s_mov_b32 s40, 0x40000000           /* 2.0 px floor */
     v_max_f32 v24, s40, v24
     v_cmp_ge_f32_e64 s[46:47], v24, v28 /* max(2.0, 0.14*|d_p|) >= |d_q - d_p| */
-    v_cmp_le_f32 vcc, s45, v27          /* 0.008 <= diff_q */
+    v_cmp_le_f32 vcc, s45, v27          /* 0.002 <= diff_q */
     s_and_b64 vcc, vcc, s[46:47]
+    v_mov_b32 v14, 0                    /* diag reason: 0=ok, -1=GuardA/B, -2=Depth, -3=HUD, -4=Temp */
+    s_mov_b32 s40, 0xbf800000           /* -1.0f */
+    v_cndmask_b32 v14, s40, v14, vcc
 
     /* Depth Disocclusion Guard (reversed-Z): reject warp across character/hair/pole silhouettes
      *   max(d_p, d_q) <= 1.35 * min(d_p, d_q) + 0.0005 */
@@ -253,6 +274,10 @@ fg_blend_main:
     v_add_f32 v25, s40, v25
     v_cmp_ge_f32_e64 s[46:47], v25, v24
     s_and_b64 vcc, vcc, s[46:47]
+    v_cmp_eq_f32_e64 s[46:47], 0, v14
+    s_andn2_b64 s[46:47], s[46:47], vcc
+    s_mov_b32 s40, 0xc0000000           /* -2.0f */
+    v_cndmask_b32_e64 v14, v14, s40, s[46:47]
 .Lno_depth_guard:
 
     /* FSR 3 Camera-Pan Relaxation with 6 px deadzone (v31 now free after depth guard):
@@ -263,7 +288,7 @@ fg_blend_main:
     v_max_f32 v31, 0.0, v31
     s_mov_b32 s40, 0x3b83126f           /* 0.004 */
     v_mul_f32 v31, s40, v31
-    s_mov_b32 s40, 0x3df5c28f           /* 0.12 max pan relaxation (prevents 30 FPS texture tear) */
+    s_mov_b32 s40, 0x3da3d70a           /* 0.08 max pan relaxation (tightened with 2x2 neighborhood clamp to cut ghosting) */
     v_min_f32 v31, s40, v31
 
     /* Guard C: Reject q falling inside HUD zones (top bar, minimap, bottom-right, center reticle) */
@@ -284,38 +309,82 @@ fg_blend_main:
     s_and_b64 s[48:49], s[48:49], s[50:51]
     s_or_b64 s[46:47], s[46:47], s[48:49]
     s_andn2_b64 vcc, vcc, s[46:47]
+    v_cmp_eq_f32_e64 s[46:47], 0, v14
+    s_andn2_b64 s[46:47], s[46:47], vcc
+    s_mov_b32 s40, 0xc0400000           /* -3.0f (Guard C HUD) */
+    v_cndmask_b32_e64 v14, v14, s40, s[46:47]
 
     /* Temporal motion validation (PR #56):
      * Pixels rejected above already use curr(p); skip their temporal fetch. */
     s_and_saveexec_b64 s[50:51], vcc
     s_cbranch_execz .Lrestore_exec
 
-    /* d is a half-frame sampling displacement. Check whether the full-frame
-     * correspondence prev(p + 2d) looks like curr(p). Reject points outside
-     * the previous image, while clamping the texture fetch itself. */
+    /* d is a half-frame sampling displacement. Check whether curr(p) falls inside the
+     * 2x2 bilinear neighborhood [min_prev, max_prev] around prev(p + 2d) (TAA/FSR 3
+     * neighborhood clamp). Eliminates false rejections on sharp edges/trees/buildings
+     * caused by sub-pixel rounding + TAA jitter during camera pans, while keeping
+     * true disocclusions/ghosting 100% rejected. */
     v_cvt_f32_u32 v6, v2
     v_cvt_f32_u32 v7, v3
     v_fma_f32 v6, 2.0, v8, v6
     v_fma_f32 v7, 2.0, v9, v7
-    v_rndne_f32 v6, v6
-    v_rndne_f32 v7, v7
+    v_floor_f32 v6, v6
+    v_floor_f32 v7, v7
     v_cvt_i32_f32 v6, v6
     v_cvt_i32_f32 v7, v7
     v_cmp_ge_u32_e64 s[46:47], s39, v6
     v_cmp_ge_u32_e64 s[48:49], s52, v7
     s_and_b64 vcc, vcc, s[46:47]
     s_and_b64 vcc, vcc, s[48:49]
-    v_max_i32 v6, 0, v6
+    v_max_i32 v6, 0, v6                 /* x0 */
     v_min_i32 v6, s39, v6
-    v_max_i32 v7, 0, v7
+    v_max_i32 v7, 0, v7                 /* y0 */
     v_min_i32 v7, s52, v7
-    image_load v[24:27], v[6:7], s[12:19] dmask:0xf dim:SQ_RSRC_IMG_2D
-    s_waitcnt vmcnt(0)
+    v_add_nc_u32 v8, 1, v6
+    v_min_u32 v8, s39, v8               /* x1 = min(x0 + 1, max_x) */
+    v_mov_b32 v9, v7                    /* (x1, y0) */
+    v_mov_b32 v12, v6
+    v_add_nc_u32 v13, 1, v7
+    v_min_u32 v13, s52, v13             /* (x0, y1) */
+    v_mov_b32 v14, v8
+    v_mov_b32 v15, v13                  /* (x1, y1) */
 
-    /* Limit residual error after reprojection (PR #56 + camera-pan relaxation).
-     * Silhouettes/hair are already protected by Depth Disocclusion Guard above,
-     * so we keep a clean binary accept (no ghost-inducing soft blend) and allow
-     * smooth background pans without clamping to diff_p on dark/uniform surfaces. */
+    image_load v[24:26], v[6:7],   s[12:19] dmask:0x7 dim:SQ_RSRC_IMG_2D /* p00 */
+    image_load v[27:29], v[8:9],   s[12:19] dmask:0x7 dim:SQ_RSRC_IMG_2D /* p10 */
+    s_waitcnt vmcnt(0)
+    v_min_f32 v6,  v24, v27             /* min_r */
+    v_min_f32 v7,  v25, v28             /* min_g */
+    v_min_f32 v8,  v26, v29             /* min_b */
+    v_max_f32 v24, v24, v27             /* max_r */
+    v_max_f32 v25, v25, v28             /* max_g */
+    v_max_f32 v26, v26, v29             /* max_b */
+
+    image_load v[27:29], v[12:13], s[12:19] dmask:0x7 dim:SQ_RSRC_IMG_2D /* p01 (L0 hit) */
+    s_waitcnt vmcnt(0)
+    v_min_f32 v6,  v6,  v27
+    v_min_f32 v7,  v7,  v28
+    v_min_f32 v8,  v8,  v29
+    v_max_f32 v24, v24, v27
+    v_max_f32 v25, v25, v28
+    v_max_f32 v26, v26, v29
+
+    image_load v[27:29], v[14:15], s[12:19] dmask:0x7 dim:SQ_RSRC_IMG_2D /* p11 (L0 hit) */
+    s_waitcnt vmcnt(0)
+    v_min_f32 v6,  v6,  v27
+    v_min_f32 v7,  v7,  v28
+    v_min_f32 v8,  v8,  v29
+    v_max_f32 v24, v24, v27
+    v_max_f32 v25, v25, v28
+    v_max_f32 v26, v26, v29
+
+    /* Distance of curr(p) outside [min_prev, max_prev] per channel */
+    v_max_f32 v6,  v6,  v16
+    v_min_f32 v24, v24, v6              /* clamped_r */
+    v_max_f32 v7,  v7,  v17
+    v_min_f32 v25, v25, v7              /* clamped_g */
+    v_max_f32 v8,  v8,  v18
+    v_min_f32 v26, v26, v8              /* clamped_b */
+
     v_sub_f32 v24, v24, v16
     v_sub_f32 v25, v25, v17
     v_sub_f32 v26, v26, v18
@@ -326,18 +395,20 @@ fg_blend_main:
     v_add_f32 v24, v24, v26             /* v24 = temporal residual err */
     s_mov_b32 s40, 0x3f400000           /* 0.75 slope */
     v_mul_f32 v25, s40, v30
-    s_mov_b32 s40, 0x3dcccccd           /* 0.10 floor (smooth pans without texture tearing at 30 FPS) */
+    s_mov_b32 s40, 0x3d8f5c29           /* 0.07 floor (2x2 neighborhood clamp cuts true-edge noise; tighter reduces ghosting) */
     v_add_f32 v25, s40, v25
-    v_add_f32 v25, v31, v25             /* + pan_relax (up to +0.12 on fast pans) */
-    s_mov_b32 s40, 0x3e8f5c29           /* 0.28 scene-cut / texture-mismatch cap */
+    v_add_f32 v25, v31, v25             /* + pan_relax (up to +0.08 on fast pans) */
+    s_mov_b32 s40, 0x3e3851ec           /* 0.18 scene-cut / disocclusion ghosting cap */
     v_min_f32 v25, s40, v25
     v_cmp_ge_f32_e64 s[46:47], v25, v24
     s_and_b64 vcc, vcc, s[46:47]
+    s_mov_b32 s40, 0xc0800000           /* -4.0f (Temporal Validation) */
+    v_cndmask_b32 v14, s40, 0, vcc
 
 .Lrestore_exec:
     s_and_b64 vcc, vcc, exec
     s_mov_b64 exec, s[50:51]
-    v_cndmask_b32 v31, 0, 1.0, vcc
+    v_cndmask_b32 v31, v14, 1.0, vcc
 
     /* Diag: record (diff_p, conf) at (1600, 1000) to desc_va+0xd8 */
     v_cmp_eq_u32_e64 s[46:47], 1600, v2

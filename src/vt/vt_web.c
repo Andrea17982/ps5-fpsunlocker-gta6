@@ -256,6 +256,9 @@ static void handle_client(int cfd, struct vt_state *st) {
             if (pid < VT_PRESET_COUNT) {
                 st->cfg.preset = pid;
                 vt_sliders_from_preset(&st->sliders, pid);
+                st->cfg.no_vignette = st->sliders.no_vignette ? 1u : 0u;
+                st->cfg.no_grain    = st->sliders.no_grain ? 1u : 0u;
+                st->cfg.no_ca       = st->sliders.no_ca ? 1u : 0u;
                 vt_build_shm(&st->shm, st->cfg.preset, &st->sliders, st->auto_lod);
                 if (st->on_live_update) st->on_live_update(st);
             }
@@ -267,6 +270,9 @@ static void handle_client(int cfd, struct vt_state *st) {
     if (strcmp(method, "POST") == 0 && strcmp(path, "/api/sliders") == 0) {
         parse_form_kv(body, slider_kv_cb, &st->sliders);
         vt_sliders_clamp(&st->sliders);
+        st->cfg.no_vignette = st->sliders.no_vignette ? 1u : 0u;
+        st->cfg.no_grain    = st->sliders.no_grain ? 1u : 0u;
+        st->cfg.no_ca       = st->sliders.no_ca ? 1u : 0u;
         vt_build_shm(&st->shm, st->cfg.preset, &st->sliders, st->auto_lod);
         if (st->on_live_update) st->on_live_update(st);
         send_response(cfd, "200 OK", "application/json", "{\"ok\":true}", 11);

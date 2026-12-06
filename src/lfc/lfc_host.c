@@ -32,19 +32,22 @@ static int lfc_set_off(uint32_t pid, uint64_t base, uint32_t off) {
                       (const uint8_t *)&off, 4);
 }
 
-/* 1 when the game's sceVideoOutGetFlipStatus import points at our runtime: nothing
- * else in the cave range hooks this import. */
+/* 1 when the game's sceVideoOutGetFlipStatus & SetFlipRate imports point at our
+ * entry table (8 bytes apart; never true for stock libSceVideoOut.sprx). */
 static int lfc_in_game(uint32_t pid, uint64_t base) {
-    uint64_t va = read_got(pid, base + VO_GET_FLIP_STATUS_GOT_RVA);
-    return va >= base + FG_RT_CAVE_MIN_RVA && va < base + FG_RT_CAVE_END_RVA;
+    uint64_t fst = read_got(pid, base + VO_GET_FLIP_STATUS_GOT_RVA);
+    uint64_t sfr = read_got(pid, base + VO_SET_FLIP_RATE_GOT_RVA);
+    return fst != 0ull && (fst & 7ull) == 0ull &&
+           sfr == fst - LFC_ENTRY_GET_FLIP_STATUS + LFC_ENTRY_SET_FLIP_RATE;
 }
 
 int lfc_runtime_start(uint32_t pid, uint64_t base) {
     struct lfc_rt_ctx ctx;
     uint8_t blob[sizeof(LFC_RUNTIME_BLOB)];
     uint8_t cur_blob[sizeof(LFC_RUNTIME_BLOB)];
-    uint32_t vo_h = 0, cave_rva = 0u, game_lock = 0;
-    uint64_t cur_fst, fg_cave;
+    uint32_t vo_h = 0, game_lock = 0;
+    size_t magic_off = (size_t)-1;
+    uint64_t cur_fst, fg_cave, cave_va = 0ull;
 
     /* In the game already (switched off earlier, or put there by a previous load of
      * this payload): wake it. */
@@ -62,12 +65,13 @@ int lfc_runtime_start(uint32_t pid, uint64_t base) {
         logmsg("WARN", "lfc: sceVideoOutGetFlipStatus / SetFlipRate not found; not installed");
         return 0;
     }
-    /* In a game started with FrameGen the flip rate import is that runtime's hook: go
-     * in front of it and pass the game's calls on to it while we hold no rate. */
+    /* In a game started with FrameGen the flip status / flip rate imports may point
+     * at that runtime's hooks: go in front of them and chain cleanly. */
     cur_fst = read_got(pid, base + VO_GET_FLIP_STATUS_GOT_RVA);
     ctx.fn_next_flip_rate = read_got(pid, base + VO_SET_FLIP_RATE_GOT_RVA);
     fg_cave = fg_runtime_cave_va(pid, base);
-    if (cur_fst != ctx.fn_get_flip_st ||
+    if ((cur_fst != ctx.fn_get_flip_st &&
+         (!fg_cave || cur_fst != fg_cave + FG_ENTRY_GET_FLIP_STATUS)) ||
         (ctx.fn_next_flip_rate != ctx.fn_set_flip_rate &&
          (!fg_cave || ctx.fn_next_flip_rate != fg_cave + FG_ENTRY_SET_FLIP_RATE))) {
         logmsg("WARN", "lfc: flip status / flip rate imports are hooked by another tool (0x%llx, 0x%llx); "
@@ -75,12 +79,14 @@ int lfc_runtime_start(uint32_t pid, uint64_t base) {
                (unsigned long long)cur_fst, (unsigned long long)ctx.fn_next_flip_rate);
         return 0;
     }
+    if (cur_fst != ctx.fn_get_flip_st)
+        ctx.fn_get_flip_st = cur_fst; /* chain into FrameGen's GetFlipStatus hook */
 
     memcpy(blob, LFC_RUNTIME_BLOB, sizeof(blob));
-    if (!find_clean_fg_cave(pid, base, sizeof(blob), &cave_rva) ||
-        patch_fg_blob_cave_rva(blob, sizeof(blob), cave_rva) <= 0) {
-        logmsg("WARN", "lfc: no clean .text cave in 0x%x..0x%x for the %u B blob",
-               FG_RT_CAVE_MIN_RVA, FG_RT_CAVE_END_RVA, (unsigned)sizeof(blob));
+    if (patch_fg_blob_base(blob, sizeof(blob), base, &magic_off) <= 0 ||
+        !find_clean_exec_cave(pid, base, blob, sizeof(blob), magic_off, &cave_va)) {
+        logmsg("WARN", "lfc: no clean PF_X cave for the %u B blob",
+               (unsigned)sizeof(blob));
         return 0;
     }
     /* The flip rate the game runs at is its frame-rate cap and the floor of the
@@ -90,16 +96,17 @@ int lfc_runtime_start(uint32_t pid, uint64_t base) {
         ctx.game_flip_rate = (int32_t)game_lock - 1;
 
     if (proc_write(pid, base + LFC_RT_CTX_RVA, (const uint8_t *)&ctx, (uint32_t)sizeof(ctx)) ||
-        proc_write(pid, base + cave_rva, blob, (uint32_t)sizeof(blob)) ||
-        proc_read(pid, base + cave_rva, cur_blob, (uint32_t)sizeof(cur_blob)) ||
+        proc_write(pid, cave_va, blob, (uint32_t)sizeof(blob)) ||
+        proc_read(pid, cave_va, cur_blob, (uint32_t)sizeof(cur_blob)) ||
         memcmp(cur_blob, blob, sizeof(blob)) ||
-        hook_got(pid, base + VO_SET_FLIP_RATE_GOT_RVA, base + cave_rva + LFC_ENTRY_SET_FLIP_RATE) ||
-        hook_got(pid, base + VO_GET_FLIP_STATUS_GOT_RVA, base + cave_rva + LFC_ENTRY_GET_FLIP_STATUS)) {
-        logmsg("WARN", "lfc: writing the runtime or its hooks failed (cave 0x%x)", cave_rva);
+        hook_got(pid, base + VO_SET_FLIP_RATE_GOT_RVA, cave_va + LFC_ENTRY_SET_FLIP_RATE) ||
+        hook_got(pid, base + VO_GET_FLIP_STATUS_GOT_RVA, cave_va + LFC_ENTRY_GET_FLIP_STATUS)) {
+        logmsg("WARN", "lfc: writing the runtime or its hooks failed (cave 0x%llx)",
+               (unsigned long long)cave_va);
         return 0;
     }
-    logmsg("OK", "lfc: runtime at cave 0x%x (%u B), hooked sceVideoOutGetFlipStatus + SetFlipRate%s; "
-           "game flip rate %d (-1 = not set yet)", cave_rva, (unsigned)sizeof(blob),
+    logmsg("OK", "lfc: runtime at cave 0x%llx (%u B), hooked sceVideoOutGetFlipStatus + SetFlipRate%s; "
+           "game flip rate %d (-1 = not set yet)", (unsigned long long)cave_va, (unsigned)sizeof(blob),
            ctx.fn_next_flip_rate != ctx.fn_set_flip_rate ? " (in front of FrameGen)" : "",
            ctx.game_flip_rate);
     return 1;

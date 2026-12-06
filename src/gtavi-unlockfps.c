@@ -51,7 +51,7 @@
 #include <ps5/kernel.h>
 #endif
 
-#define TOOL_VERSION "2.0.0"
+#define TOOL_VERSION "2.1.0"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -290,6 +290,7 @@ int apply_base_highres_heap(uint32_t pid, uint64_t base, uint32_t base_highres,
 int apply_weather_cycle_fix(uint32_t pid, uint64_t base, int *already) {
     (void)pid; (void)base; (void)already; return 0;
 }
+void weather_chapter_tick(uint32_t pid, uint64_t base, uint32_t mode) { (void)pid; (void)base; (void)mode; }
 #endif
 
 static int is_skipped_pid(const uint32_t *skipped, unsigned n, uint32_t pid) {
@@ -1159,7 +1160,7 @@ int main(void) {
         vt_bridge_set_sysinfo(detect_ps5_pro(), kernel_get_fw_version());
         sync_from_vt_config(&vcfg);
         if (vt_url[0])
-            notify("v%s ready at %s", TOOL_VERSION, vt_url);
+            notify_raw("ViceTuner v%s\nReady at %s", TOOL_VERSION, vt_url);
     }
 #endif
     logmsg("INFO", "ViceTuner v%s started (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, close=%u, fg=%u, lfc=%u)",
@@ -1194,6 +1195,8 @@ int main(void) {
             if (alive) {
 #ifndef HOST_TEST
                 vt_bridge_poll(50);
+                if (g_cfg.weather_fix && g_active_base)
+                    weather_chapter_tick(patched_pid, g_active_base, g_cfg.weather_fix);
 #else
                 usleep(IDLE_POLL_USEC);
 #endif
@@ -1243,6 +1246,14 @@ int main(void) {
             /* Freeze GTAVI before boot-time heap/settings init; always resumed below. */
             freeze_req = need_early_freeze();
 #ifndef HOST_TEST
+            /* On backported firmware (< 12.00, e.g. 10.01 with ShadowMount/kstuff),
+             * let rtld / FSELF loader finish early process init (~400 ms) before
+             * sending SIGSTOP + DMAP writes (still well before graphics/VideoOut init). */
+            if (freeze_req && !(first_session && poll == 0) &&
+                (kernel_get_fw_version() & 0xffff0000u) < 0x12000000u) {
+                logmsg("INFO", "fw < 12.00: waiting 400 ms before early boot freeze");
+                usleep(400000);
+            }
             if (freeze_req && !kill((pid_t)pid, SIGSTOP))
                 frozen = 1;
 #endif
