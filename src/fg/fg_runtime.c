@@ -186,6 +186,30 @@ static void *fg_pace_thread(void *arg) {
 
     for (;;) {
         int32_t vo_h = __atomic_load_n(&c->vo_handle, __ATOMIC_RELAXED);
+        if (sched && vo_h > 0 && !sched->vrr_probed) {
+            sched->vrr_probed = 1u;
+            sched->vrr_on = -1;
+            if (s->fn_get_out_vrr) {
+                volatile uint32_t vbuf[32];
+                unsigned vi;
+                for (vi = 0u; vi < 32u; vi++)
+                    vbuf[vi] = 0u;
+                int32_t vrc = ((fn_get_flip_st_t)(uintptr_t)s->fn_get_out_vrr)(vo_h, (void *)(uintptr_t)vbuf);
+                sched->vrr_rc = (uint32_t)vrc;
+                if (vrc == 0) {
+                    uint32_t fl = vbuf[4];
+                    uint32_t w12 = vbuf[12];
+                    uint16_t a = (uint16_t)(w12 & 0xffffu);
+                    uint16_t b = (uint16_t)(w12 >> 16);
+                    sched->vrr_flags = fl;
+                    sched->vrr_on = (fl & 0x10u) ? 1 : 0;
+                    if (a >= 24u && a <= 120u && b >= a && b <= 240u) {
+                        sched->vrr_min_hz = a;
+                        sched->vrr_max_hz = b;
+                    }
+                }
+            }
+        }
         uint32_t rf = sched ? __atomic_load_n(&sched->real_flips, __ATOMIC_ACQUIRE) : 0u;
         if (!sched || rf == last_rf || vo_h <= 0 || fg_ctrl()->fg_paused != 0u ||
             !(__atomic_load_n(&c->reg_state, __ATOMIC_ACQUIRE) & FG_BUFFER_REGISTERED)) {
@@ -208,8 +232,8 @@ static void *fg_pace_thread(void *arg) {
 
         int32_t flip_rate = __atomic_load_n(&c->game_flip_rate, __ATOMIC_RELAXED);
         uint32_t base_frame_us = target_frame_us(s, c);
-        /* 30->60 uses hardware 60 Hz pacing on BOTH 60 Hz TVs (rate 0) and 120 Hz TVs
-         * (hold2: SetFlipRate(1) = exact 2 VBlanks = 16.67 ms per flip, zero judder). */
+        /* 30->60 uses hardware 60 Hz pacing on BOTH 60 Hz TVs (rate 1) and 120 Hz TVs
+         * (rate 3 -> hold2 SetFlipRate(1) = exact 2 VBlanks = 16.67 ms per flip, zero 3s drift). */
         int is_60hz = ((flip_rate == 1 || flip_rate == 3) && base_frame_us > 28000u);
         uint32_t avg_us = __atomic_load_n(&c->avg_dt_us, __ATOMIC_RELAXED);
         uint32_t paced_us = __atomic_load_n(&sched->paced_frame_us, __ATOMIC_RELAXED);
@@ -265,6 +289,7 @@ static void *fg_pace_thread(void *arg) {
             uint64_t min_gap = (uint64_t)(frame_us / 2u);
             if (last_fg_flip_us && now_flip > last_fg_flip_us &&
                 (now_flip - last_fg_flip_us) < min_gap) {
+                __atomic_fetch_add(&sched->skip_gap, 1u, __ATOMIC_RELAXED);
                 __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
                 continue;
             }
@@ -283,13 +308,19 @@ static void *fg_pace_thread(void *arg) {
                         __atomic_fetch_add(&c->fg_flip_cnt, 1u, __ATOMIC_RELAXED);
                         last_fg_flip_us = now_flip;
                     } else {
+                        __atomic_fetch_add(&sched->skip_rc, 1u, __ATOMIC_RELAXED);
                         __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
                     }
                 } else {
+                    if (late)
+                        __atomic_fetch_add(&sched->skip_late, 1u, __ATOMIC_RELAXED);
+                    else if (pending > max_pending)
+                        __atomic_fetch_add(&sched->skip_pend, 1u, __ATOMIC_RELAXED);
                     __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
                 }
             }
         } else {
+            __atomic_fetch_add(&sched->skip_fence, 1u, __ATOMIC_RELAXED);
             __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
         }
     }
@@ -415,13 +446,13 @@ static uint32_t dispatch_fg_compute(const struct fg_rt_syms *s, struct fg_rt_ctx
         dt[34] = vel_ok;
         dt[35] = out_w - 1u;
         /* +0x90: max_y, hud_top_y, hud_mm_x, hud_mm_y (scaled proportionally from 4K)
-         * Only mask the actual bottom-left minimap (~560x380 at 4K); static top/bottom-right
-         * HUD elements are already locked pixel-accurately by diff_p/diff_q < 0.002 without
-         * creating huge frozen rectangular squares in the corners. */
+         * Mask the full bottom-left minimap + health/armor bars (~700x540 at 4K);
+         * subtitles, phone notifications, and street names are protected pixel-accurately
+         * by diff_p/diff_q < 0.025 (v1.32 proven threshold) without frozen corner squares. */
         dt[36] = out_h - 1u;
         dt[37] = 0u;
-        dt[38] = (out_w * 560u) / 3840u;
-        dt[39] = (out_h * 1780u) / 2160u;
+        dt[38] = (out_w * 700u) / 3840u;
+        dt[39] = (out_h * 1620u) / 2160u;
         /* +0xa0: IEEE-754 bits of 1/out_w, 1/out_h, 0.5*out_w, 0.5*out_h */
         dt[40] = inv_w;
         dt[41] = inv_h;
@@ -458,7 +489,8 @@ static uint32_t dispatch_fg_compute(const struct fg_rt_syms *s, struct fg_rt_ctx
                  * scePadReadState and scePadRead without an extra syscall). */
                 int32_t live_rx = __atomic_load_n(&sched->pad_rx, __ATOMIC_RELAXED);
                 int32_t live_ry = __atomic_load_n(&sched->pad_ry, __ATOMIC_RELAXED);
-                fg_atw_compute_nudge_bits(sched, live_rx, live_ry, &atw_dx_bits, &atw_dy_bits);
+                if (fg_ctrl()->atw_disabled == 0u)
+                    fg_atw_compute_nudge_bits(sched, live_rx, live_ry, &atw_dx_bits, &atw_dy_bits);
                 sched->game_rx = live_rx;
                 sched->game_ry = live_ry;
             }

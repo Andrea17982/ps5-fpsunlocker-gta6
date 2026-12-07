@@ -89,7 +89,7 @@ int main(void) {
         assert(parse_refresh_hz("60", &hz) == 0 && hz == REFRESH_HZ_60);
         assert(parse_refresh_hz("120", &hz) == 0 && hz == REFRESH_HZ_120);
         assert(parse_refresh_hz("90", &hz) == -1);
-        assert(sizeof(struct fg_rt_syms) == 2216u);
+        assert(sizeof(struct fg_rt_syms) == 2224u);
         assert(sizeof(struct fg_rt_ctx) == 256u);
         assert(NEW_ARRAY_END_RVA <= FG_RT_CTX_RVA);
         assert(FG_RT_CTX_RVA + sizeof(struct fg_rt_ctx) <= 0xdc87000u);
@@ -167,6 +167,41 @@ int main(void) {
                 assert(s->rva > 0u && s->len >= 7u && s->len <= 10u);
                 assert(memcmp(s->orig, s->patched, s->len) != 0);
             }
+        }
+        /* Verify live DRS multiple-of-32 width alignment guarantees even rh for all pct 45..100 */
+        {
+            const uint32_t outs[3][2] = { {3840u, 2160u}, {2560u, 1440u}, {1920u, 1080u} };
+            int oi;
+            for (oi = 0; oi < 3; oi++) {
+                uint32_t ow = outs[oi][0], oh = outs[oi][1], pct;
+                for (pct = 45u; pct <= 100u; pct++) {
+                    uint32_t rw = ((ow * pct + 50u) / 100u + 16u) & ~31u;
+                    if (rw < 640u) rw = 640u;
+                    if (rw > ow) rw = ow;
+                    float sc = ((float)rw + 0.45f) / (float)ow;
+                    uint32_t rh = (uint32_t)((float)oh * sc);
+                    assert((rw & 3u) == 0u);
+                    assert((rh & 1u) == 0u);
+                }
+            }
+        }
+        /* Verify fast-path AOB signature matcher finds shifted sites (even when patch bytes differ) */
+        {
+            uint8_t buf[512];
+            struct patch_site ps;
+            memset(buf, 0x90, sizeof(buf));
+            memset(&ps, 0, sizeof(ps));
+            ps.name = "fps_test";
+            ps.rva  = 0x4373e51u;
+            ps.len  = 7u;
+            ps.ctx  = SITE1_CTX;
+            memcpy(buf + 137u, SITE1_CTX, 64u);
+            /* Mutate patch bytes inside [CTX_OFF .. CTX_OFF+len) to simulate already-patched code */
+            memset(buf + 137u + CTX_OFF, 0xCC, ps.len);
+            assert(aob_find_in_buf(buf, sizeof(buf), &ps) == (int)(137u + CTX_OFF));
+            /* Corrupt one byte outside the patch window -> must not match */
+            buf[137u + 5u] ^= 0xffu;
+            assert(aob_find_in_buf(buf, sizeof(buf), &ps) == -1);
         }
     }
     puts("all resolution, 120Hz & ViceTuner checks passed");

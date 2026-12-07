@@ -39,7 +39,8 @@
 
 struct fg_rt_ctrl {
     uint32_t fg_paused;        /* +0x00: 0 = active, 1 = paused live (no restart) */
-    uint32_t reserved[3];      /* +0x04..+0x0f */
+    uint32_t atw_disabled;     /* +0x04: 0 = ATW active (default), 1 = ATW off live */
+    uint32_t reserved[2];      /* +0x08..+0x0f */
 };
 _Static_assert(sizeof(struct fg_rt_ctrl) == 16, "fg_rt_ctrl must be 16 bytes");
 
@@ -79,8 +80,9 @@ struct fg_rt_syms {
     uint32_t tsc_khz;          /* +0x9c: CPU TSC frequency in kHz (for submit_tsc wait) */
     uint8_t  shader_code[2048];/* +0xa0..+0x89f: PS5 Oberon gfx1013 ISA binary */
     uint64_t fn_pad_read_state;/* +0x8a0: libScePad scePadReadState (for ATW) */
+    uint64_t fn_get_out_vrr;   /* +0x8a8: libSceVideoOut sceVideoOutGetOutputStatusWithVrr */
 };
-_Static_assert(sizeof(struct fg_rt_syms) == 2216, "fg_rt_syms must be 2216 bytes");
+_Static_assert(sizeof(struct fg_rt_syms) == 2224, "fg_rt_syms must be 2224 bytes");
 
 /* Writable live telemetry & cross-thread state stored in eboot .bss (0xdc86900,
  * 256 bytes). Safe to be zero-initialized by crt0 on boot. */

@@ -35,6 +35,19 @@ struct fg_pace_ctl {
     uint32_t atw_calib_n;     /* auto-calibration sample count */
     int32_t  atw_sens_x_q8;   /* Q8 half-frame px per full right-stick X (256 = 1.0 px) */
     int32_t  atw_sens_y_q8;   /* Q8 half-frame px per full right-stick Y (256 = 1.0 px) */
+    /* Skip reason telemetry (diagnoses why FG skipped a generated flip) */
+    uint32_t skip_fence;      /* GPU compute fence missed deadline or next real frame arrived */
+    uint32_t skip_gap;        /* min_gap guard (< frame_us/2 since previous FG flip) */
+    uint32_t skip_late;       /* real frame already landed before SubmitFlip(buf[2]) */
+    uint32_t skip_pend;       /* flip queue pending > max_pending */
+    uint32_t skip_rc;         /* sceVideoOutSubmitFlip returned non-zero */
+    /* HDMI VRR telemetry probed once on GTA VI's configured vo_handle */
+    uint32_t vrr_probed;      /* 1 once probed */
+    int32_t  vrr_on;          /* -1 unknown, 0 OFF, 1 ON */
+    uint32_t vrr_rc;          /* sceVideoOutGetOutputStatusWithVrr rc */
+    uint32_t vrr_flags;       /* raw[4] (+0x10 flags word) */
+    uint16_t vrr_min_hz;      /* +0x30 VRR min Hz */
+    uint16_t vrr_max_hz;      /* +0x32 VRR max Hz */
     uint32_t atw_pad;
 };
 

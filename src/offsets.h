@@ -21,6 +21,14 @@
 #ifndef OFFSETS_H
 #define OFFSETS_H
 
+/* Active versioned build profile (add new #elif profiles for 01.003+ builds).
+ * Core FPS / resolution sites also support a zero-cost AOB fallback window
+ * (+/-256 KB around each known RVA) that runs ONLY on byte mismatch. */
+#define VT_PROFILE_NAME        "PPSA38500 01.000.000-01.002.002"
+#define VT_AOB_WINDOW_BYTES    0x40000u      /* +/-256 KB fast-path AOB window */
+#define VT_TEXT_MIN_RVA        0x00004000u
+#define VT_TEXT_MAX_RVA        0x08f60000u
+
 /* FrameGen runtime & game globals */
 #define FG_RT_CAVE_MIN_RVA     0x08f69300u
 #define FG_RT_CAVE_END_RVA     0x08f6c000u
@@ -28,6 +36,7 @@
 #define FG_RT_SYMS_RVA         0x0a3eda40u
 #define FG_RT_CTX_RVA          0x0dc86900u
 #define FG_TARGET_FT_US_RVA    0x0e3be220ull /* g_TargetFrameTimeUs in eboot.bin */
+#define VT_REQ_FRAMELOCK_RVA   0x0e7bbb08ull /* g_RequestedFrameLock (0xff = auto) */
 #define FG_WEATHER_STATE_RVA   0x0d796d10ull /* CWeather runtime state for telemetry */
 
 /* LFC runtime (src/lfc): behind FrameGen's 256 B ctx, up to the end of the page */

@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define VT_VERSION      "2.1.0"
+#define VT_VERSION      "2.1.1"
 #define VT_DATA_DIR     "/data/vicetuner"
 #define VT_CONFIG_PATH  "/data/vicetuner/config.txt"
 #define VT_LEGACY_PATH  "/data/gtavi-unlockfps/fps.txt"
@@ -31,6 +31,7 @@ struct vt_config {
     uint32_t close_fix;       /* 0/1 (default 1) */
     uint32_t weather_fix;     /* 0=off, 1=auto(chapter), 2=winter, 3=spring, 4=summer, 5=autumn */
     uint32_t fg;              /* 0 = off, 1 = FrameGen (2, v2.0.0's VRR LFC, is read as lfc=1) */
+    uint32_t atw;             /* 0/1: DualSense Depth-Aware ATW on generated frames (default 1) */
     uint32_t lfc;             /* 0/1: VRR LFC by flip rate on 120 Hz VRR; steps aside for FrameGen */
 
     /* ViceTuner Web UI & live tuner settings */
@@ -44,10 +45,22 @@ struct vt_config {
     uint32_t sky_fix;         /* 0/1: Sky & Side Darkening Fix */
     uint32_t quality_lock;    /* 0/1 */
 
-    /* Persistent post-FX toggles (0/1) */
+    /* Persistent post-FX toggles (0/1) & custom ReShade slider overrides */
     uint32_t no_vignette;     /* 0/1 */
     uint32_t no_grain;        /* 0/1 */
     uint32_t no_ca;           /* 0/1: chromatic aberration */
+    uint32_t no_lens_dist;    /* 0/1: lens distortion */
+    uint32_t sliders_custom;  /* 0 = use preset defaults, 1 = restore sl_* values below */
+    float    sl_saturation;
+    float    sl_contrast;
+    float    sl_exposure;
+    float    sl_bloom;
+    float    sl_neon_boost;
+    float    sl_black_level;
+    float    sl_hdr_white;
+    float    sl_color_temp;
+    float    sl_shadow_dist;
+    float    sl_lod_mult;
 };
 
 void vt_config_defaults(struct vt_config *cfg);

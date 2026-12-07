@@ -157,6 +157,8 @@ FPS varies heavily by location (indoors / beach vs dense city driving). Typical 
 
 All tweaks below can be combined with any preset above (load the payload **before** starting GTAVI; see **[SETUP.md](SETUP.md)** for full details):
 
+* **`atw=1`** *(Live, default ON)* — enables DualSense right-stick Asynchronous Timewarp (ATW) camera prediction on generated frames (`-8` to `12.5 ms` camera turn latency). Can be toggled live in the Web UI (**Performance** tab) without restarting the game.
+* **`no_lens_dist=1`** *(Live, default OFF)* — disables subtle edge lens distortion ("fish-eye" warp), especially helpful when paired with higher Camera FOV values. Saved in `/data/vicetuner/config.txt` alongside all live Visuals sliders (`sl_saturation`, `sl_exposure`, `sl_color_temp`, `sl_bloom`).
 * **`motion_blur=0`** *(PS5 & PS5 Pro)* — disables motion blur for a noticeably sharper image in motion at `res_pct=50`–`55` + small GPU savings (recommended with `fg=1`).
 * **`pro_taa2u=1`** *(PS5 Pro)* — uses standard TAA2U upscaling instead of PSSR on PS5 Pro (can improve GPU FPS or reduce shimmering on trees/foliage).
 * **`low_shadows=1` / `2` / `3`** *(PS5 & PS5 Pro)* — `1` lowers directional shadow map to `1280`; `2` also lowers soft-shadow filtering (`12` → `2`); `3` also disables dynamic & LOD ray-traced shadows for maximum GPU savings.

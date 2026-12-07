@@ -19,7 +19,7 @@ ELF := ViceTuner_v$(TOOL_VERSION).elf
 CFLAGS := -Wall -Wextra -Werror -Os -I. -Icore -Ifg -Ilfc -Ivt
 CORE_SRCS := gtavi-unlockfps.c core/ps5_sys.c core/ptwalk.c core/force120_host.c core/heap_patch.c fg/fg_host.c lfc/lfc_host.c
 VT_SRCS := vt/vt_bridge.c vt/vt_config.c vt/vt_web.c vt/vt_timecycle.c vt/vt_camera.c vt/vt_antidowngrade.c vt/vt_mediatile.c
-VT_LIBS := -lSceIpmi -lSceAppInstUtil -lSceUserService -lSceSystemService
+VT_LIBS := -lSceIpmi -lSceAppInstUtil -lSceUserService -lSceSystemService -lSceVideoOut
 FG_CFLAGS := -Oz -fPIE -ffreestanding -fno-stack-protector -fomit-frame-pointer \
              -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-plt -fno-jump-tables \
              -fmerge-all-constants -Wall -Wextra -Werror -I. -Ifg

@@ -79,16 +79,20 @@ static float clampf(float v, float lo, float hi) {
 void vt_sliders_defaults(struct vt_sliders *sl) {
     memset(sl, 0, sizeof(*sl));
     sl->saturation    = 1.00f;
+    sl->contrast      = 1.00f;
     sl->exposure      = 0.00f;
     sl->bloom         = 1.00f;
     sl->neon_boost    = 1.00f;
     sl->black_level   = 1.00f;
     sl->hdr_white     = 1.00f;
+    sl->color_temp    = 0.00f;
+    sl->shadow_dist   = 1.00f;
     sl->lod_mult      = 1.00f;
     sl->far_clip_mult = 1.00f;
     sl->no_vignette   = 0u;
     sl->no_grain      = 0u;
     sl->no_ca         = 0u;
+    sl->no_lens_dist  = 0u;
 }
 
 void vt_sliders_from_preset(struct vt_sliders *sl, uint32_t preset_id) {
@@ -229,28 +233,33 @@ void vt_sliders_from_preset(struct vt_sliders *sl, uint32_t preset_id) {
 
 void vt_sliders_clamp(struct vt_sliders *sl) {
     sl->saturation    = clampf(sl->saturation,    0.00f, 1.80f);
+    sl->contrast      = clampf(sl->contrast,      0.50f, 1.80f);
     sl->exposure      = clampf(sl->exposure,     -1.50f, 1.50f);
     sl->bloom         = clampf(sl->bloom,         0.00f, 2.50f);
     sl->neon_boost    = clampf(sl->neon_boost,    0.50f, 3.00f);
     sl->black_level   = clampf(sl->black_level,   0.50f, 1.50f);
     sl->hdr_white     = clampf(sl->hdr_white,     0.50f, 2.00f);
+    sl->color_temp    = clampf(sl->color_temp,   -1.00f, 1.00f);
+    sl->shadow_dist   = clampf(sl->shadow_dist,   0.40f, 1.50f);
     sl->lod_mult      = clampf(sl->lod_mult,      0.40f, 1.50f);
     sl->far_clip_mult = clampf(sl->far_clip_mult, 0.50f, 1.50f);
     sl->no_vignette   = sl->no_vignette ? 1u : 0u;
     sl->no_grain      = sl->no_grain ? 1u : 0u;
     sl->no_ca         = sl->no_ca ? 1u : 0u;
+    sl->no_lens_dist  = sl->no_lens_dist ? 1u : 0u;
 }
 
 int vt_sliders_to_json(const struct vt_sliders *sl, char *buf, size_t cap) {
     return snprintf(buf, cap,
-        "{\"saturation\":%.2f,\"exposure\":%.2f,\"bloom\":%.2f,\"neon_boost\":%.2f,"
-        "\"black_level\":%.2f,\"hdr_white\":%.2f,"
+        "{\"saturation\":%.2f,\"contrast\":%.2f,\"exposure\":%.2f,\"bloom\":%.2f,\"neon_boost\":%.2f,"
+        "\"black_level\":%.2f,\"hdr_white\":%.2f,\"color_temp\":%.2f,\"shadow_dist\":%.2f,"
         "\"lod_mult\":%.2f,\"far_clip_mult\":%.2f,"
-        "\"no_vignette\":%u,\"no_grain\":%u,\"no_ca\":%u}",
-        (double)sl->saturation, (double)sl->exposure, (double)sl->bloom,
+        "\"no_vignette\":%u,\"no_grain\":%u,\"no_ca\":%u,\"no_lens_dist\":%u}",
+        (double)sl->saturation, (double)sl->contrast, (double)sl->exposure, (double)sl->bloom,
         (double)sl->neon_boost, (double)sl->black_level, (double)sl->hdr_white,
+        (double)sl->color_temp, (double)sl->shadow_dist,
         (double)sl->lod_mult, (double)sl->far_clip_mult,
-        sl->no_vignette, sl->no_grain, sl->no_ca);
+        sl->no_vignette, sl->no_grain, sl->no_ca, sl->no_lens_dist);
 }
 
 static void shm_push(struct vt_shm *shm, uint16_t idx, uint16_t mode, float val) {
@@ -336,6 +345,11 @@ void vt_build_shm(struct vt_shm *shm, uint32_t preset_id,
         /* In RAGE, postfx_desaturation ~0.7..1.0: higher value = more saturated */
         shm_push(shm, TC_POSTFX_DESATURATION, VT_MODE_MUL, sl->saturation);
     }
+    if (fabsf(sl->contrast - 1.0f) > 0.01f) {
+        /* Scale filmic shoulder/linear slope (higher = punchier contrast) */
+        shm_push(shm, TC_FILMIC_A, VT_MODE_MUL, sl->contrast);
+        shm_push(shm, TC_FILMIC_B, VT_MODE_MUL, sl->contrast);
+    }
     if (fabsf(sl->exposure) > 0.01f) {
         shm_push(shm, TC_POSTFX_EXPOSURE,     VT_MODE_ADD, sl->exposure);
         shm_push(shm, TC_POSTFX_EXPOSURE_MIN, VT_MODE_ADD, sl->exposure);
@@ -356,6 +370,14 @@ void vt_build_shm(struct vt_shm *shm, uint32_t preset_id,
     }
     if (fabsf(sl->hdr_white - 1.0f) > 0.01f) {
         shm_push(shm, TC_FILMIC_W, VT_MODE_MUL, sl->hdr_white);
+    }
+    if (fabsf(sl->color_temp) > 0.01f) {
+        /* Warm (+1.0): boost R (+20%), trim B (-20%); Cool (-1.0): trim R, boost B */
+        shm_push(shm, TC_POSTFX_CORRECT_COL_R, VT_MODE_MUL, 1.0f + sl->color_temp * 0.20f);
+        shm_push(shm, TC_POSTFX_CORRECT_COL_B, VT_MODE_MUL, 1.0f - sl->color_temp * 0.20f);
+    }
+    if (fabsf(sl->shadow_dist - 1.0f) > 0.01f) {
+        shm_push(shm, TC_DIR_SHADOW_DIST_MULT, VT_MODE_MUL, sl->shadow_dist);
     }
 
     float eff_lod = clampf(sl->lod_mult * auto_lod_mult, 0.35f, 1.50f);
@@ -382,6 +404,9 @@ void vt_build_shm(struct vt_shm *shm, uint32_t preset_id,
     if (sl->no_ca) {
         shm_push(shm, TC_CHROM_ABERRATION,  VT_MODE_SET, 0.0f);
         shm_push(shm, TC_CHROM_ABERRATION2, VT_MODE_SET, 0.0f);
+    }
+    if (sl->no_lens_dist) {
+        shm_push(shm, TC_LENS_DIST_COEFF, VT_MODE_SET, 0.0f);
     }
 
     shm->enabled = (shm->count > 0u) ? 1u : 0u;

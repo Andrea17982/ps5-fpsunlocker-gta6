@@ -26,6 +26,7 @@ void vt_config_defaults(struct vt_config *cfg) {
     cfg->close_fix       = 1u;
     cfg->weather_fix     = 0u;
     cfg->fg              = 0u;
+    cfg->atw             = 1u;
     cfg->lfc             = 0u;
     cfg->web_port        = VT_DEFAULT_PORT;
     cfg->preset          = 0u;
@@ -37,6 +38,18 @@ void vt_config_defaults(struct vt_config *cfg) {
     cfg->no_vignette     = 0u;
     cfg->no_grain        = 0u;
     cfg->no_ca           = 0u;
+    cfg->no_lens_dist    = 0u;
+    cfg->sliders_custom  = 0u;
+    cfg->sl_saturation   = 1.00f;
+    cfg->sl_contrast     = 1.00f;
+    cfg->sl_exposure     = 0.00f;
+    cfg->sl_bloom        = 1.00f;
+    cfg->sl_neon_boost   = 1.00f;
+    cfg->sl_black_level  = 1.00f;
+    cfg->sl_hdr_white    = 1.00f;
+    cfg->sl_color_temp   = 0.00f;
+    cfg->sl_shadow_dist  = 1.00f;
+    cfg->sl_lod_mult     = 1.00f;
 }
 
 void vt_config_clamp(struct vt_config *cfg) {
@@ -75,6 +88,7 @@ void vt_config_clamp(struct vt_config *cfg) {
         cfg->fg  = 0u;
         cfg->lfc = 1u;
     }
+    cfg->atw = cfg->atw ? 1u : 0u;
     cfg->lfc = cfg->lfc ? 1u : 0u;
 
     if (cfg->web_port < 1024u || cfg->web_port > 65535u)
@@ -88,9 +102,11 @@ void vt_config_clamp(struct vt_config *cfg) {
     cfg->lod_lock     = cfg->lod_lock ? 1u : 0u;
     cfg->sky_fix      = cfg->sky_fix ? 1u : 0u;
     cfg->quality_lock = cfg->quality_lock ? 1u : 0u;
-    cfg->no_vignette  = cfg->no_vignette ? 1u : 0u;
-    cfg->no_grain     = cfg->no_grain ? 1u : 0u;
-    cfg->no_ca        = cfg->no_ca ? 1u : 0u;
+    cfg->no_vignette    = cfg->no_vignette ? 1u : 0u;
+    cfg->no_grain       = cfg->no_grain ? 1u : 0u;
+    cfg->no_ca          = cfg->no_ca ? 1u : 0u;
+    cfg->no_lens_dist   = cfg->no_lens_dist ? 1u : 0u;
+    cfg->sliders_custom = cfg->sliders_custom ? 1u : 0u;
 }
 
 static char *trim_ws(char *s) {
@@ -124,6 +140,7 @@ int vt_config_set_kv(struct vt_config *cfg, const char *key, const char *val) {
     else if (strcmp(key, "close_fix") == 0)       cfg->close_fix = (uint32_t)v;
     else if (strcmp(key, "weather_fix") == 0)     cfg->weather_fix = (uint32_t)v;
     else if (strcmp(key, "fg") == 0 || strcmp(key, "fg_probe") == 0) cfg->fg = (uint32_t)v;
+    else if (strcmp(key, "atw") == 0)             cfg->atw = (uint32_t)v;
     else if (strcmp(key, "lfc") == 0)             cfg->lfc = (uint32_t)v;
     else if (strcmp(key, "fg_mode") == 0)         { /* legacy key */ }
     else if (strcmp(key, "daemon") == 0)          { /* legacy key, always resident */ }
@@ -137,6 +154,18 @@ int vt_config_set_kv(struct vt_config *cfg, const char *key, const char *val) {
     else if (strcmp(key, "no_vignette") == 0)     cfg->no_vignette = (uint32_t)v;
     else if (strcmp(key, "no_grain") == 0)        cfg->no_grain = (uint32_t)v;
     else if (strcmp(key, "no_ca") == 0)           cfg->no_ca = (uint32_t)v;
+    else if (strcmp(key, "no_lens_dist") == 0)    cfg->no_lens_dist = (uint32_t)v;
+    else if (strcmp(key, "sliders_custom") == 0)  cfg->sliders_custom = (uint32_t)v ? 1u : 0u;
+    else if (strcmp(key, "sl_saturation") == 0)   { cfg->sl_saturation  = (float)atof(val); cfg->sliders_custom = 1u; }
+    else if (strcmp(key, "sl_contrast") == 0)     { cfg->sl_contrast    = (float)atof(val); cfg->sliders_custom = 1u; }
+    else if (strcmp(key, "sl_exposure") == 0)     { cfg->sl_exposure    = (float)atof(val); cfg->sliders_custom = 1u; }
+    else if (strcmp(key, "sl_bloom") == 0)        { cfg->sl_bloom       = (float)atof(val); cfg->sliders_custom = 1u; }
+    else if (strcmp(key, "sl_neon_boost") == 0)   { cfg->sl_neon_boost  = (float)atof(val); cfg->sliders_custom = 1u; }
+    else if (strcmp(key, "sl_black_level") == 0)  { cfg->sl_black_level = (float)atof(val); cfg->sliders_custom = 1u; }
+    else if (strcmp(key, "sl_hdr_white") == 0)    { cfg->sl_hdr_white   = (float)atof(val); cfg->sliders_custom = 1u; }
+    else if (strcmp(key, "sl_color_temp") == 0)   { cfg->sl_color_temp  = (float)atof(val); cfg->sliders_custom = 1u; }
+    else if (strcmp(key, "sl_shadow_dist") == 0)  { cfg->sl_shadow_dist = (float)atof(val); cfg->sliders_custom = 1u; }
+    else if (strcmp(key, "sl_lod_mult") == 0)     { cfg->sl_lod_mult    = (float)atof(val); cfg->sliders_custom = 1u; }
     else return -1;
 
     vt_config_clamp(cfg);
@@ -189,6 +218,7 @@ int vt_config_save(const struct vt_config *cfg, const char *path) {
         "close_fix=%u\n"
         "weather_fix=%u\n"
         "fg=%u\n"
+        "atw=%u\n"
         "lfc=%u\n"
         "web_port=%u\n"
         "preset=%u\n"
@@ -199,15 +229,33 @@ int vt_config_save(const struct vt_config *cfg, const char *path) {
         "quality_lock=%u\n"
         "no_vignette=%u\n"
         "no_grain=%u\n"
-        "no_ca=%u\n",
+        "no_ca=%u\n"
+        "no_lens_dist=%u\n",
         cfg->fps, cfg->res_pct, hz_s, cfg->output_res,
         cfg->motion_blur, cfg->pro_highres, cfg->pro_rt_half, cfg->pro_taa2u,
         cfg->low_shadows, cfg->low_reflections, cfg->low_volumetric,
         cfg->lod_scale, cfg->low_bvh, cfg->base_highres,
-        cfg->close_fix, cfg->weather_fix, cfg->fg, cfg->lfc,
+        cfg->close_fix, cfg->weather_fix, cfg->fg, cfg->atw, cfg->lfc,
         cfg->web_port, cfg->preset, cfg->auto_fps, cfg->drs,
         cfg->lod_lock, cfg->sky_fix, cfg->quality_lock,
-        cfg->no_vignette, cfg->no_grain, cfg->no_ca);
+        cfg->no_vignette, cfg->no_grain, cfg->no_ca, cfg->no_lens_dist);
+    if (cfg->sliders_custom) {
+        fprintf(f,
+            "sl_saturation=%.2f\n"
+            "sl_contrast=%.2f\n"
+            "sl_exposure=%.2f\n"
+            "sl_bloom=%.2f\n"
+            "sl_neon_boost=%.2f\n"
+            "sl_black_level=%.2f\n"
+            "sl_hdr_white=%.2f\n"
+            "sl_color_temp=%.2f\n"
+            "sl_shadow_dist=%.2f\n"
+            "sl_lod_mult=%.2f\n",
+            (double)cfg->sl_saturation, (double)cfg->sl_contrast, (double)cfg->sl_exposure,
+            (double)cfg->sl_bloom, (double)cfg->sl_neon_boost, (double)cfg->sl_black_level,
+            (double)cfg->sl_hdr_white, (double)cfg->sl_color_temp, (double)cfg->sl_shadow_dist,
+            (double)cfg->sl_lod_mult);
+    }
 
     fclose(f);
     return 0;
@@ -219,7 +267,7 @@ int vt_config_to_json(const struct vt_config *cfg, char *buf, size_t cap) {
         "\"pro_highres\":%u,\"base_highres\":%u,\"pro_rt_half\":%u,\"pro_taa2u\":%u,"
         "\"low_shadows\":%u,\"low_reflections\":%u,\"low_volumetric\":%u,"
         "\"lod_scale\":%u,\"low_bvh\":%u,\"motion_blur\":%u,\"close_fix\":%u,"
-        "\"weather_fix\":%u,\"fg\":%u,\"lfc\":%u,"
+        "\"weather_fix\":%u,\"fg\":%u,\"atw\":%u,\"lfc\":%u,"
         "\"web_port\":%u,\"preset\":%u,\"auto_fps\":%u,\"drs\":%u,"
         "\"lod_lock\":%u,\"sky_fix\":%u,\"quality_lock\":%u,"
         "\"no_vignette\":%u,\"no_grain\":%u,\"no_ca\":%u}",
@@ -227,7 +275,7 @@ int vt_config_to_json(const struct vt_config *cfg, char *buf, size_t cap) {
         cfg->pro_highres, cfg->base_highres, cfg->pro_rt_half, cfg->pro_taa2u,
         cfg->low_shadows, cfg->low_reflections, cfg->low_volumetric,
         cfg->lod_scale, cfg->low_bvh, cfg->motion_blur, cfg->close_fix,
-        cfg->weather_fix, cfg->fg, cfg->lfc,
+        cfg->weather_fix, cfg->fg, cfg->atw, cfg->lfc,
         cfg->web_port, cfg->preset, cfg->auto_fps, cfg->drs,
         cfg->lod_lock, cfg->sky_fix, cfg->quality_lock,
         cfg->no_vignette, cfg->no_grain, cfg->no_ca);

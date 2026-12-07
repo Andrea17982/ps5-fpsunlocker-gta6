@@ -51,7 +51,7 @@
 #include <ps5/kernel.h>
 #endif
 
-#define TOOL_VERSION "2.1.0"
+#define TOOL_VERSION "2.1.1"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -158,19 +158,68 @@ static int verify_site(uint32_t pid, uint64_t base, const struct patch_site *s) 
     return ctx_matches_site(ctx, s) ? 1 : 0;
 }
 
+/* Pure helper: scan buf[0..buf_len-1] for a 64-byte masked patch_site signature.
+ * Returns offset of the patch site itself (i.e. start + CTX_OFF), or -1 if absent. */
+static int aob_find_in_buf(const uint8_t *buf, size_t buf_len, const struct patch_site *s) {
+    size_t i;
+    if (!buf || !s || !s->ctx || buf_len < 64u || s->len > 32u)
+        return -1;
+    for (i = 0; i + 64u <= buf_len; i++) {
+        if (buf[i] == s->ctx[0] && buf[i + 1] == s->ctx[1] &&
+            ctx_matches_site(buf + i, s))
+            return (int)(i + CTX_OFF);
+    }
+    return -1;
+}
+
+/* Zero-cost fast-path AOB fallback: called ONLY when a known RVA mismatches
+ * (e.g. a future game update shifted code by a few KB). Scans +/-256 KB around
+ * s->rva in 16 KB overlapping chunks and updates s->rva on an exact 64-byte match. */
+static int aob_relocate_site(uint32_t pid, uint64_t base, struct patch_site *s) {
+    uint8_t chunk[16384u + 64u];
+    uint32_t min_rva, max_rva, pos;
+    if (!s || !s->ctx || s->rva < VT_TEXT_MIN_RVA)
+        return 0;
+    min_rva = (s->rva > VT_AOB_WINDOW_BYTES + VT_TEXT_MIN_RVA)
+                  ? (s->rva - VT_AOB_WINDOW_BYTES) : VT_TEXT_MIN_RVA;
+    max_rva = (s->rva + VT_AOB_WINDOW_BYTES < VT_TEXT_MAX_RVA)
+                  ? (s->rva + VT_AOB_WINDOW_BYTES) : VT_TEXT_MAX_RVA;
+    for (pos = min_rva; pos + 64u <= max_rva; pos += 16384u) {
+        uint32_t want = max_rva - pos;
+        if (want > (uint32_t)sizeof(chunk))
+            want = (uint32_t)sizeof(chunk);
+        if (proc_read(pid, base + pos, chunk, want))
+            continue;
+        int off = aob_find_in_buf(chunk, want, s);
+        if (off >= 0) {
+            uint32_t old_rva = s->rva;
+            uint32_t new_rva = pos + (uint32_t)off;
+            s->rva = new_rva;
+            logmsg("OK", "aob_fallback: relocated %s 0x%x -> 0x%x (delta %+d B)",
+                   s->name, old_rva, new_rva, (int32_t)(new_rva - old_rva));
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Returns: 1 = matches GTAVI (clean or already patched), 0 = mismatch,
  * -1 = memory not ready yet. */
-static int verify_gtavi_process(uint32_t pid, const struct patch_site sites[2],
+static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                                 uint64_t *out_base) {
     uint64_t base = 0;
     unsigned tries;
     for (tries = 1; tries <= RESOLVE_TRIES; tries++) {
         if (!eboot_base(pid, &base)) {
             int r0 = verify_site(pid, base, &sites[0]);
+            if (r0 == 0 && aob_relocate_site(pid, base, &sites[0]))
+                r0 = 1;
             if (r0 == 0)
                 return 0;
             if (r0 == 1) {
                 int r1 = verify_site(pid, base, &sites[1]);
+                if (r1 == 0 && aob_relocate_site(pid, base, &sites[1]))
+                    r1 = 1;
                 if (r1 == 0)
                     return 0;
                 if (r1 == 1) {
@@ -393,8 +442,11 @@ static int apply_site_group(uint32_t pid, uint64_t base,
 }
 
 static void apply_optional_site(uint32_t pid, uint64_t base,
-                                const struct patch_site *s, int *already) {
-    if (verify_site(pid, base, s) == 1) {
+                                struct patch_site *s, int *already) {
+    int vr = verify_site(pid, base, s);
+    if (vr == 0 && aob_relocate_site(pid, base, s))
+        vr = 1;
+    if (vr == 1) {
         if (apply_site(pid, base, s, already))
             logmsg("WARN", "%s write failed", s->name);
     } else {
@@ -876,15 +928,22 @@ static void on_vt_cfg_change(const struct vt_config *c, int live_only) {
 typedef int (*fn_cpu_temp_t)(int *temp);
 typedef int (*fn_soc_temp_t)(int sensor, int *temp);
 typedef int (*fn_is_trinity_t)(void);
+typedef int (*fn_vo_status_t)(int handle, void *status);
 
-static fn_cpu_temp_t   g_fn_cpu_temp   = NULL;
-static fn_soc_temp_t   g_fn_soc_temp   = NULL;
-static fn_is_trinity_t g_fn_is_trinity = NULL;
-static int             g_sys_syms_init = 0;
+extern int sceVideoOutOpen(int user_id, int bus_type, int index, const void *param);
+extern int sceVideoOutClose(int handle);
+extern int sceVideoOutGetOutputStatus(int handle, void *status);
+extern int sceVideoOutGetResolutionStatus(int handle, void *status);
+
+static fn_cpu_temp_t   g_fn_cpu_temp      = NULL;
+static fn_soc_temp_t   g_fn_soc_temp      = NULL;
+static fn_is_trinity_t g_fn_is_trinity    = NULL;
+static fn_vo_status_t  g_fn_vo_status_vrr = NULL;
+static int             g_sys_syms_init    = 0;
+static int             g_vo_syms_init     = 0;
 
 static void init_ps5_sys_syms(void) {
     if (g_sys_syms_init) return;
-    g_sys_syms_init = 1;
     pid_t me = getpid();
     uint32_t kh = 0;
     if (kernel_dynlib_handle(me, "libkernel_sys.sprx", &kh) != 0 &&
@@ -893,6 +952,101 @@ static void init_ps5_sys_syms(void) {
     g_fn_cpu_temp   = (fn_cpu_temp_t)(uintptr_t)kernel_dynlib_dlsym(me, kh, "sceKernelGetCpuTemperature");
     g_fn_soc_temp   = (fn_soc_temp_t)(uintptr_t)kernel_dynlib_dlsym(me, kh, "sceKernelGetSocSensorTemperature");
     g_fn_is_trinity = (fn_is_trinity_t)(uintptr_t)kernel_dynlib_dlsym(me, kh, "sceKernelIsTrinityMode");
+    g_sys_syms_init = 1;
+}
+
+static void read_ps5_vrr(int *vrr_on, uint16_t *min_hz, uint16_t *max_hz) {
+    static int      s_logged_err = 0;
+    static int      s_last_on = -2;
+    static uint32_t s_last_flags = 0xffffffffu;
+    static uint16_t s_last_min = 0, s_last_max = 0;
+    uint32_t raw[32];
+    int h, rc, on;
+    uint32_t flags;
+    uint16_t rmin = 0, rmax = 0;
+
+    if (!g_vo_syms_init) {
+        uint32_t voh = 0;
+        if (kernel_dynlib_handle(getpid(), "libSceVideoOut.sprx", &voh) == 0 && voh != 0) {
+            g_fn_vo_status_vrr = (fn_vo_status_t)(uintptr_t)kernel_dynlib_dlsym(
+                getpid(), voh, "sceVideoOutGetOutputStatusWithVrr");
+        }
+        g_vo_syms_init = 1;
+    }
+
+    h = sceVideoOutOpen(0xFF /* SCE_USER_SERVICE_USER_ID_SYSTEM */, 0 /* MAIN */, 0, NULL);
+    if (h < 0) {
+        if (!s_logged_err) {
+            logmsg("INFO", "videoout: open rc=0x%x (VRR status unknown)", (unsigned)h);
+            s_logged_err = 1;
+        }
+        *vrr_on = -1;
+        *min_hz = 0;
+        *max_hz = 0;
+        return;
+    }
+
+    memset(raw, 0, sizeof(raw));
+    int used_vrr = 0;
+    rc = -1;
+    if (g_fn_vo_status_vrr) {
+        rc = g_fn_vo_status_vrr(h, raw);
+        if (rc == 0) used_vrr = 1;
+    }
+    if (rc != 0) {
+        memset(raw, 0, sizeof(raw));
+        rc = sceVideoOutGetOutputStatus(h, raw);
+    }
+    if (rc != 0) {
+        uint32_t res_raw[16];
+        memset(res_raw, 0, sizeof(res_raw));
+        int rrc = sceVideoOutGetResolutionStatus(h, res_raw);
+        sceVideoOutClose(h);
+        if (!s_logged_err) {
+            logmsg("INFO", "videoout: out_st rc=0x%x res_st rc=0x%x raw=%08x %08x %08x %08x %08x %08x",
+                   (unsigned)rc, (unsigned)rrc,
+                   res_raw[0], res_raw[1], res_raw[2], res_raw[3], res_raw[4], res_raw[5]);
+            s_logged_err = 1;
+        }
+        *vrr_on = -1;
+        *min_hz = 0;
+        *max_hz = 0;
+        return;
+    }
+    sceVideoOutClose(h);
+
+    if (!used_vrr) {
+        *vrr_on = -1;
+        *min_hz = 0;
+        *max_hz = 0;
+        return;
+    }
+
+    flags = raw[4]; /* +0x10: output flags (bit 0x10 = VRR active) */
+    on = (flags & 0x10u) ? 1 : 0;
+    {
+        const uint16_t *u16 = (const uint16_t *)raw;
+        uint16_t a = u16[24]; /* +0x30: VRR min Hz */
+        uint16_t b = u16[25]; /* +0x32: VRR max Hz */
+        if (a >= 24u && a <= 120u && b >= a && b <= 240u) {
+            rmin = a;
+            rmax = b;
+        }
+    }
+
+    if (on != s_last_on || flags != s_last_flags || rmin != s_last_min || rmax != s_last_max) {
+        logmsg("INFO", "videoout: vrr=%d flags=0x%x range=%u-%uHz (with_vrr=%d raw=%08x %08x %08x %08x %08x %08x %08x %08x)",
+               on, flags, (unsigned)rmin, (unsigned)rmax, used_vrr,
+               raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[12], raw[13]);
+        s_last_on    = on;
+        s_last_flags = flags;
+        s_last_min   = rmin;
+        s_last_max   = rmax;
+    }
+
+    *vrr_on = on;
+    *min_hz = rmin;
+    *max_hz = rmax;
 }
 
 static void read_ps5_temps(int *cpu_c, int *soc_c) {
@@ -954,11 +1108,14 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
             logmsg("WARN", "base_highres heap expansion not applied; continuing with stock heap");
         }
     } else if (g_cfg.fg) {
-        if (verify_main_pool(pid, base, "fg_rt") &&
-            write_main_pool(pid, base, POOL_STOCK - 0x02000000ull, "fg_rt"))
-            logmsg("OK", "fg_rt: reserved 32 MB from main pool (%llu -> %llu MB)",
-                   (unsigned long long)(POOL_STOCK >> 20),
-                   (unsigned long long)((POOL_STOCK - 0x02000000ull) >> 20));
+        if (verify_main_pool(pid, base, "fg_rt")) {
+            if (write_main_pool(pid, base, POOL_STOCK - 0x02000000ull, "fg_rt"))
+                logmsg("OK", "fg_rt: reserved 32 MB from main pool (%llu -> %llu MB)",
+                       (unsigned long long)(POOL_STOCK >> 20),
+                       (unsigned long long)((POOL_STOCK - 0x02000000ull) >> 20));
+            else
+                logmsg("WARN", "fg_rt: failed to reserve 32 MB from main pool; continuing");
+        }
     }
     if (g_cfg.res_pct > 0)
         logmsg("INFO", "internal resolution %ux%u (scale %.5f)", g_res_w, g_res_h,
@@ -977,16 +1134,22 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
         /* Seed live DRS float in .bss BEFORE patching TAA2U/PSSR so it is never 0.0f */
         uint8_t sb[4];
         put32le(sb, float_bits(g_scale));
-        proc_write(pid, base + VT_DRS_SCALE_RVA, sb, 4);
-        if (verify_site(pid, base, &b->taa2u) == 1) {
-            if (!apply_site(pid, base, &b->taa2u, &taa2u_alr))
-                taa2u_applied = 1;
-            else
-                logmsg("WARN", "TAA2U scale write failed; continuing with FPS unlock");
+        if (proc_write(pid, base + VT_DRS_SCALE_RVA, sb, 4) != 0) {
+            logmsg("WARN", "DRS scale seed write failed; skipping TAA2U/PSSR scale patch");
         } else {
-            logmsg("WARN", "TAA2U context mismatch; continuing with FPS unlock");
+            int tvr = verify_site(pid, base, &b->taa2u);
+            if (tvr == 0 && aob_relocate_site(pid, base, &b->taa2u))
+                tvr = 1;
+            if (tvr == 1) {
+                if (!apply_site(pid, base, &b->taa2u, &taa2u_alr))
+                    taa2u_applied = 1;
+                else
+                    logmsg("WARN", "TAA2U scale write failed; continuing with FPS unlock");
+            } else {
+                logmsg("WARN", "TAA2U context mismatch; continuing with FPS unlock");
+            }
+            apply_optional_site(pid, base, &b->pssr, &pssr_alr);
         }
-        apply_optional_site(pid, base, &b->pssr, &pssr_alr);
     }
 
     if (g_cfg.pro_rt_half)
@@ -1129,8 +1292,8 @@ int main(void) {
     struct eboot_proc procs[MAX_EBOOTS];
     uint32_t skipped[MAX_EBOOTS];
     unsigned skipped_n = 0, proc_n = 0, i;
-    uint32_t patched_pid = 0;
-    unsigned poll = 0;
+    uint32_t patched_pid = 0, failed_pid = 0;
+    unsigned poll = 0, fail_tries = 0;
     int first_session = 1, replaced = 0;
 
     ps5_sys_init_clock();
@@ -1152,7 +1315,8 @@ int main(void) {
             .write_mem     = proc_write,
             .log_fn        = logmsg,
             .on_cfg_change = on_vt_cfg_change,
-            .read_temps    = read_ps5_temps
+            .read_temps    = read_ps5_temps,
+            .read_vrr      = read_ps5_vrr
         };
         struct vt_config vcfg;
         char vt_url[96] = "";
@@ -1260,13 +1424,32 @@ int main(void) {
             if (freeze_req)
                 logmsg(frozen ? "OK" : "WARN", "GTAVI pid %u %s", pid,
                        frozen ? "frozen for early boot patches" : "could not be frozen");
-            patch_gtavi_session(pid, titleid, first_session && poll == 0, &frozen, &patches);
+            int sess_rc = patch_gtavi_session(pid, titleid, first_session && poll == 0, &frozen, &patches);
 #ifndef HOST_TEST
             if (frozen && kill((pid_t)pid, SIGCONT))
                 logmsg("WARN", "SIGCONT to pid %u failed", pid);
 #endif
             first_session = 0;
-            patched_pid = pid;
+            if (sess_rc == EXIT_OK) {
+                patched_pid = pid;
+                failed_pid = 0;
+                fail_tries = 0;
+            } else {
+                if (failed_pid != pid) {
+                    failed_pid = pid;
+                    fail_tries = 1;
+                } else {
+                    fail_tries++;
+                }
+                if (fail_tries >= 3u) {
+                    logmsg("WARN", "GTAVI pid %u failed patching %u times; giving up until next launch",
+                           pid, fail_tries);
+                    patched_pid = pid;
+                } else {
+                    logmsg("WARN", "GTAVI pid %u patch attempt %u/3 failed (rc=%d); retrying",
+                           pid, fail_tries, sess_rc);
+                }
+            }
             usleep(IDLE_POLL_USEC);
             continue;
         }

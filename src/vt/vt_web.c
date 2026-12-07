@@ -119,16 +119,20 @@ static void slider_kv_cb(const char *k, const char *v, void *ctx) {
     uint32_t uv = (uint32_t)strtoul(v, NULL, 10);
 
     if      (strcmp(k, "saturation") == 0)    sl->saturation = fv;
+    else if (strcmp(k, "contrast") == 0)      sl->contrast = fv;
     else if (strcmp(k, "exposure") == 0)      sl->exposure = fv;
     else if (strcmp(k, "bloom") == 0)         sl->bloom = fv;
     else if (strcmp(k, "neon_boost") == 0)    sl->neon_boost = fv;
     else if (strcmp(k, "black_level") == 0)   sl->black_level = fv;
     else if (strcmp(k, "hdr_white") == 0)     sl->hdr_white = fv;
+    else if (strcmp(k, "color_temp") == 0)    sl->color_temp = fv;
+    else if (strcmp(k, "shadow_dist") == 0)   sl->shadow_dist = fv;
     else if (strcmp(k, "lod_mult") == 0)      sl->lod_mult = fv;
     else if (strcmp(k, "far_clip_mult") == 0) sl->far_clip_mult = fv;
     else if (strcmp(k, "no_vignette") == 0)   sl->no_vignette = uv;
     else if (strcmp(k, "no_grain") == 0)      sl->no_grain = uv;
     else if (strcmp(k, "no_ca") == 0)         sl->no_ca = uv;
+    else if (strcmp(k, "no_lens_dist") == 0)  sl->no_lens_dist = uv;
 }
 
 static void camera_kv_cb(const char *k, const char *v, void *ctx) {
@@ -205,7 +209,7 @@ static void handle_client(int cfd, struct vt_state *st) {
             "\"fg_rate\":%u,\"fg_reg_state\":%u,"
             "\"lfc_rate\":%d,\"lfc_changes\":%u,"
             "\"cpu_temp_c\":%d,\"soc_temp_c\":%d,\"is_pro\":%d,"
-            "\"fw_str\":\"%x.%02x\",\"hz120\":%d,\"fg_conflict\":%d,"
+            "\"fw_str\":\"%x.%02x\",\"hz120\":%d,\"vrr_on\":%d,\"vrr_min_hz\":%u,\"vrr_max_hz\":%u,\"fg_conflict\":%d,"
             "\"title_id\":\"%s\","
             "\"camera\":%s,\"sliders\":%s,\"config\":%s}",
             VT_VERSION, st->game_attached ? 1 : 0, st->game_pid,
@@ -217,7 +221,7 @@ static void handle_client(int cfd, struct vt_state *st) {
             st->lfc_rate, st->lfc_changes,
             st->cpu_temp_c, st->soc_temp_c, st->is_pro,
             st->fw_ver >> 24, (st->fw_ver >> 16) & 0xffu,
-            st->hz120_active, st->fg_cave_conflict,
+            st->hz120_active, st->vrr_on, (unsigned)st->vrr_min_hz, (unsigned)st->vrr_max_hz, st->fg_cave_conflict,
             st->title_id[0] ? st->title_id : "",
             cam_json, sl_json, cfg_json);
         if (len > 0) {
@@ -256,9 +260,11 @@ static void handle_client(int cfd, struct vt_state *st) {
             if (pid < VT_PRESET_COUNT) {
                 st->cfg.preset = pid;
                 vt_sliders_from_preset(&st->sliders, pid);
-                st->cfg.no_vignette = st->sliders.no_vignette ? 1u : 0u;
-                st->cfg.no_grain    = st->sliders.no_grain ? 1u : 0u;
-                st->cfg.no_ca       = st->sliders.no_ca ? 1u : 0u;
+                st->cfg.sliders_custom = 0u;
+                st->cfg.no_vignette    = st->sliders.no_vignette ? 1u : 0u;
+                st->cfg.no_grain       = st->sliders.no_grain ? 1u : 0u;
+                st->cfg.no_ca          = st->sliders.no_ca ? 1u : 0u;
+                st->cfg.no_lens_dist   = st->sliders.no_lens_dist ? 1u : 0u;
                 vt_build_shm(&st->shm, st->cfg.preset, &st->sliders, st->auto_lod);
                 if (st->on_live_update) st->on_live_update(st);
             }
@@ -270,9 +276,21 @@ static void handle_client(int cfd, struct vt_state *st) {
     if (strcmp(method, "POST") == 0 && strcmp(path, "/api/sliders") == 0) {
         parse_form_kv(body, slider_kv_cb, &st->sliders);
         vt_sliders_clamp(&st->sliders);
-        st->cfg.no_vignette = st->sliders.no_vignette ? 1u : 0u;
-        st->cfg.no_grain    = st->sliders.no_grain ? 1u : 0u;
-        st->cfg.no_ca       = st->sliders.no_ca ? 1u : 0u;
+        st->cfg.sliders_custom = 1u;
+        st->cfg.sl_saturation  = st->sliders.saturation;
+        st->cfg.sl_contrast    = st->sliders.contrast;
+        st->cfg.sl_exposure    = st->sliders.exposure;
+        st->cfg.sl_bloom       = st->sliders.bloom;
+        st->cfg.sl_neon_boost  = st->sliders.neon_boost;
+        st->cfg.sl_black_level = st->sliders.black_level;
+        st->cfg.sl_hdr_white   = st->sliders.hdr_white;
+        st->cfg.sl_color_temp  = st->sliders.color_temp;
+        st->cfg.sl_shadow_dist = st->sliders.shadow_dist;
+        st->cfg.sl_lod_mult    = st->sliders.lod_mult;
+        st->cfg.no_vignette    = st->sliders.no_vignette ? 1u : 0u;
+        st->cfg.no_grain       = st->sliders.no_grain ? 1u : 0u;
+        st->cfg.no_ca          = st->sliders.no_ca ? 1u : 0u;
+        st->cfg.no_lens_dist   = st->sliders.no_lens_dist ? 1u : 0u;
         vt_build_shm(&st->shm, st->cfg.preset, &st->sliders, st->auto_lod);
         if (st->on_live_update) st->on_live_update(st);
         send_response(cfd, "200 OK", "application/json", "{\"ok\":true}", 11);

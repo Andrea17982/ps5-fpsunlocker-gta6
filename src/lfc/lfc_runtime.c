@@ -152,10 +152,11 @@ static void lfc_apply_rate(struct lfc_rt_ctx *c, int32_t handle, int32_t game_ra
 
     /* Our own rates go straight to the console. */
     c->rate_rc = console_set_rate(c)(handle, new_rate);
-    if (c->rate_rc != 0 && old_rate != LFC_NO_RATE) {
+    if (c->rate_rc != 0) {
         /* Refused: the console is still at the old rate, carry on from it. */
         set_held_rate(c, old_rate);
-        lfc_rate_reset(&c->ctl, (uint32_t)old_rate);
+        if (old_rate != LFC_NO_RATE)
+            lfc_rate_reset(&c->ctl, (uint32_t)old_rate);
     }
 }
 

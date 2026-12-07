@@ -33,6 +33,9 @@ struct vt_state {
     int                   is_pro;           /* 0 = Base PS5, 1 = PS5 Pro */
     uint32_t              fw_ver;           /* kernel_get_fw_version()   */
     int                   hz120_active;     /* 0 = 60 Hz, 1 = 120 Hz     */
+    int                   vrr_on;           /* -1 = unknown, 0 = OFF, 1 = ON */
+    uint16_t              vrr_min_hz;       /* VRR min Hz (e.g. 48) or 0 */
+    uint16_t              vrr_max_hz;       /* VRR max Hz (e.g. 120) or 0 */
     int                   fg_cave_conflict; /* 1 = .text cave occupied   */
     char                  title_id[16];
     int                   game_attached;

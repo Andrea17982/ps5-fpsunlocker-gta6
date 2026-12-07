@@ -94,17 +94,21 @@ struct vt_shm {
 
 /* User-facing live sliders (neutral values = no override on top of preset) */
 struct vt_sliders {
-    float saturation;     /* 0.50 .. 1.80 (1.00 = neutral, maps to desaturation mul) */
+    float saturation;     /* 0.00 .. 1.80 (1.00 = neutral, maps to desaturation mul) */
+    float contrast;       /* 0.50 .. 1.80 (1.00 = neutral, filmic curve A/B MUL)     */
     float exposure;       /* -1.50 .. +1.50 (0.00 = neutral, ADD)                    */
     float bloom;          /* 0.00 .. 2.50 (1.00 = neutral, MUL)                      */
     float neon_boost;     /* 0.50 .. 3.00 (1.00 = neutral, reflection emissive MUL)  */
     float black_level;    /* 0.50 .. 1.50 (1.00 = neutral, OLED dark exposure MUL)   */
     float hdr_white;      /* 0.50 .. 2.00 (1.00 = neutral, filmic white point MUL)   */
+    float color_temp;     /* -1.00 .. +1.00 (0.00 = neutral, Cool <-> Warm R/B MUL)  */
+    float shadow_dist;    /* 0.40 .. 1.50 (1.00 = neutral, dir shadow dist MUL)      */
     float lod_mult;       /* 0.40 .. 1.50 (1.00 = neutral, LOD multipliers MUL)      */
     float far_clip_mult;  /* 0.50 .. 1.50 (1.00 = neutral, far_clip MUL)             */
     uint32_t no_vignette; /* 0/1 */
     uint32_t no_grain;    /* 0/1 */
     uint32_t no_ca;       /* 0/1 (chromatic aberration) */
+    uint32_t no_lens_dist;/* 0/1 (lens distortion) */
 };
 
 extern const uint8_t VT_TC_HOOK_ORIG[7];

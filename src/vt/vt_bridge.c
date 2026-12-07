@@ -7,6 +7,7 @@
 #include "vt_mediatile.h"
 #include "vt_timecycle.h"
 #include "fg_runtime.h"
+#include "fg_sched.h"
 #include "lfc_runtime.h"
 
 #include <stdio.h>
@@ -20,11 +21,13 @@ static struct vt_state     g_st;
 static int                 g_srv_fd = -1;
 static unsigned long       g_last_fps_ms = 0;
 static unsigned long       g_last_temp_ms = 0;
+static unsigned long       g_last_vrr_ms = 0;
 static uint64_t            g_last_fc = 0;
 static int                 g_low_streak = 0;
 static int                 g_high_streak = 0;
 static int                 g_drs_low_streak = 0;
 static int                 g_drs_high_streak = 0;
+static int                 g_pause_120_active = 0;
 
 static unsigned long now_ms(void) {
     struct timespec t;
@@ -161,7 +164,8 @@ static void push_fg_ctrl_to_game(struct vt_state *st) {
     struct fg_rt_ctrl ctrl;
     if (!st->game_attached || !g_io.write_mem) return;
     memset(&ctrl, 0, sizeof(ctrl));
-    ctrl.fg_paused = st->cfg.fg ? 0u : 1u;
+    ctrl.fg_paused    = st->cfg.fg  ? 0u : 1u;
+    ctrl.atw_disabled = st->cfg.atw ? 0u : 1u;
     g_io.write_mem((uint32_t)st->game_pid,
                    st->game_base + FG_RT_CTRL_RVA,
                    (const uint8_t *)&ctrl, sizeof(ctrl));
@@ -172,7 +176,10 @@ static void push_drs_scale_to_game(struct vt_state *st, uint32_t pct) {
     if (pct > st->drs_max_pct) pct = st->drs_max_pct;
     if (pct < 45u) pct = 45u;
     uint32_t out_w = (st->drs_out_res == 1440u) ? 2560u : (st->drs_out_res == 1080u ? 1920u : 3840u);
-    uint32_t rw = ((out_w * pct + 50u) / 100u + 2u) & ~3u;
+    /* Align width to a multiple of 32 so 16:9 height (rw * 9 / 16) is always even */
+    uint32_t rw = ((out_w * pct + 50u) / 100u + 16u) & ~31u;
+    if (rw < 640u) rw = 640u;
+    if (rw > out_w) rw = out_w;
     float scale = ((float)rw + 0.45f) / (float)out_w;
     st->drs_pct = pct;
     g_io.write_mem((uint32_t)st->game_pid, st->game_base + G_DRS_SCALE_RVA,
@@ -197,6 +204,7 @@ int vt_bridge_init(const struct vt_bridge_io *io, struct vt_config *out_cfg,
     if (io) g_io = *io;
     memset(&g_st, 0, sizeof(g_st));
     g_st.lfc_rate           = -1;
+    g_st.vrr_on             = -1;
     g_st.auto_lod           = 1.00f;
     g_st.on_live_update     = on_live_update_cb;
     g_st.on_camera_update   = on_camera_update_cb;
@@ -214,22 +222,39 @@ int vt_bridge_init(const struct vt_bridge_io *io, struct vt_config *out_cfg,
     g_st.sky_fix      = g_st.cfg.sky_fix;
     g_st.quality_lock = g_st.cfg.quality_lock;
     vt_sliders_from_preset(&g_st.sliders, g_st.cfg.preset);
-    g_st.sliders.no_vignette = g_st.cfg.no_vignette ? 1u : 0u;
-    g_st.sliders.no_grain    = g_st.cfg.no_grain ? 1u : 0u;
-    g_st.sliders.no_ca       = g_st.cfg.no_ca ? 1u : 0u;
+    if (g_st.cfg.sliders_custom) {
+        g_st.sliders.saturation  = g_st.cfg.sl_saturation;
+        g_st.sliders.contrast    = g_st.cfg.sl_contrast;
+        g_st.sliders.exposure    = g_st.cfg.sl_exposure;
+        g_st.sliders.bloom       = g_st.cfg.sl_bloom;
+        g_st.sliders.neon_boost  = g_st.cfg.sl_neon_boost;
+        g_st.sliders.black_level = g_st.cfg.sl_black_level;
+        g_st.sliders.hdr_white   = g_st.cfg.sl_hdr_white;
+        g_st.sliders.color_temp  = g_st.cfg.sl_color_temp;
+        g_st.sliders.shadow_dist = g_st.cfg.sl_shadow_dist;
+        g_st.sliders.lod_mult    = g_st.cfg.sl_lod_mult;
+        vt_sliders_clamp(&g_st.sliders);
+    }
+    g_st.sliders.no_vignette  = g_st.cfg.no_vignette ? 1u : 0u;
+    g_st.sliders.no_grain     = g_st.cfg.no_grain ? 1u : 0u;
+    g_st.sliders.no_ca        = g_st.cfg.no_ca ? 1u : 0u;
+    g_st.sliders.no_lens_dist = g_st.cfg.no_lens_dist ? 1u : 0u;
     vt_build_shm(&g_st.shm, g_st.cfg.preset, &g_st.sliders, g_st.auto_lod);
     vt_camera_defaults(&g_st.cam);
     vt_camera_build_shm(&g_st.cam_shm, &g_st.cam);
 
     g_srv_fd = vt_web_start((uint16_t)g_st.cfg.web_port);
     vt_web_get_local_ip(ip, sizeof(ip));
-    if (out_url && url_cap > 0)
-        snprintf(out_url, url_cap, "http://%s:%u", ip, g_st.cfg.web_port);
     if (g_srv_fd >= 0) {
+        if (out_url && url_cap > 0)
+            snprintf(out_url, url_cap, "http://%s:%u", ip, g_st.cfg.web_port);
         if (g_io.log_fn)
             g_io.log_fn("OK", "vt: Web UI listening on http://%s:%u", ip, g_st.cfg.web_port);
-    } else if (g_io.log_fn) {
-        g_io.log_fn("WARN", "vt: failed to bind Web UI port %u", g_st.cfg.web_port);
+    } else {
+        if (out_url && url_cap > 0)
+            out_url[0] = '\0';
+        if (g_io.log_fn)
+            g_io.log_fn("WARN", "vt: failed to bind Web UI port %u", g_st.cfg.web_port);
     }
 
     vt_mediatile_setup((uint16_t)g_st.cfg.web_port, g_io.log_fn);
@@ -293,6 +318,7 @@ void vt_bridge_detach(void) {
     g_last_fc          = 0;
     g_low_streak       = 0;
     g_high_streak      = 0;
+    g_pause_120_active = 0;
 }
 
 void vt_bridge_poll(int timeout_ms) {
@@ -301,6 +327,11 @@ void vt_bridge_poll(int timeout_ms) {
     if (g_io.read_temps && (g_last_temp_ms == 0 || now - g_last_temp_ms >= 1000u)) {
         g_last_temp_ms = now;
         g_io.read_temps(&g_st.cpu_temp_c, &g_st.soc_temp_c);
+    }
+    if (g_io.read_vrr && !g_st.game_attached &&
+        (g_last_vrr_ms == 0 || now - g_last_vrr_ms >= 5000u)) {
+        g_last_vrr_ms = now;
+        g_io.read_vrr(&g_st.vrr_on, &g_st.vrr_min_hz, &g_st.vrr_max_hz);
     }
     if (!g_st.game_attached || !g_io.read_mem) return;
 
@@ -320,7 +351,47 @@ void vt_bridge_poll(int timeout_ms) {
         push_camera_to_game(&g_st);
     }
     if (g_last_fc > 0 && fc >= g_last_fc && dt > 0) {
-        g_st.live_fps = (float)(fc - g_last_fc) * 1000.0f / (float)dt;
+        uint64_t dfc = fc - g_last_fc;
+        g_st.live_fps = (float)dfc * 1000.0f / (float)dt;
+        /* #9: Universal Auto 120 FPS in Pause/Map menu on 120 Hz displays (works in
+         * FG, VRR LFC, and plain native modes — PostFX 3D frame counter pauses in
+         * Pause/Map and resumes immediately in gameplay). */
+        if (g_st.hz120_active && g_st.cfg.fps > 0u && g_st.cfg.fps < 120u &&
+            fc > 500ull && g_io.write_mem) {
+            if (!g_pause_120_active && dfc <= 2ull) {
+                uint32_t ft120 = 8333u;
+                uint8_t auto_lock = 0xffu;
+                g_pause_120_active = 1;
+                g_io.write_mem((uint32_t)g_st.game_pid, g_st.game_base + FG_TARGET_FT_US_RVA,
+                               (const uint8_t *)&ft120, 4u);
+                g_io.write_mem((uint32_t)g_st.game_pid, g_st.game_base + VT_REQ_FRAMELOCK_RVA,
+                               &auto_lock, 1u);
+                if (g_st.fg_reg_state != 0u) {
+                    struct fg_rt_ctrl ctrl;
+                    memset(&ctrl, 0, sizeof(ctrl));
+                    ctrl.fg_paused    = 1u;
+                    ctrl.atw_disabled = g_st.cfg.atw ? 0u : 1u;
+                    g_io.write_mem((uint32_t)g_st.game_pid, g_st.game_base + FG_RT_CTRL_RVA,
+                                   (const uint8_t *)&ctrl, sizeof(ctrl));
+                }
+                if (g_io.log_fn)
+                    g_io.log_fn("INFO", "pause120: Pause/Map -> 120 FPS (fc_dt=%llu)",
+                                (unsigned long long)dfc);
+            } else if (g_pause_120_active && dfc >= 8ull) {
+                uint32_t ft_user = 1000000u / g_st.cfg.fps;
+                uint8_t auto_lock = 0xffu;
+                g_pause_120_active = 0;
+                g_io.write_mem((uint32_t)g_st.game_pid, g_st.game_base + FG_TARGET_FT_US_RVA,
+                               (const uint8_t *)&ft_user, 4u);
+                g_io.write_mem((uint32_t)g_st.game_pid, g_st.game_base + VT_REQ_FRAMELOCK_RVA,
+                               &auto_lock, 1u);
+                if (g_st.fg_reg_state != 0u)
+                    push_fg_ctrl_to_game(&g_st);
+                if (g_io.log_fn)
+                    g_io.log_fn("INFO", "pause120: Gameplay -> restored %u FPS (fc_dt=%llu)",
+                                g_st.cfg.fps, (unsigned long long)dfc);
+            }
+        }
         if (g_st.cfg.auto_fps == 40u || g_st.cfg.auto_fps == 60u) {
             float target = (float)g_st.cfg.auto_fps;
             if (g_st.live_fps < target - 3.0f) {
@@ -377,6 +448,17 @@ void vt_bridge_poll(int timeout_ms) {
             g_st.fg_avg_dt_us = fctx.avg_dt_us;
             g_st.fg_rate      = (uint32_t)fctx.game_flip_rate;
             g_st.fg_reg_state = fctx.reg_state;
+            if (g_st.vrr_on < 0 && fctx.fg_buf_va != 0ull) {
+                struct fg_pace_ctl sched;
+                if (g_io.read_mem((uint32_t)g_st.game_pid,
+                                  fctx.fg_buf_va + FG_SCRATCH_OFF + FG_SCHED_OFF,
+                                  (uint8_t *)&sched, sizeof(sched)) == 0 &&
+                    sched.vrr_probed && sched.vrr_on >= 0) {
+                    g_st.vrr_on     = sched.vrr_on;
+                    g_st.vrr_min_hz = sched.vrr_min_hz;
+                    g_st.vrr_max_hz = sched.vrr_max_hz;
+                }
+            }
         }
     }
 
@@ -404,9 +486,23 @@ void vt_bridge_reload_config(void) {
     g_st.sky_fix      = g_st.cfg.sky_fix;
     g_st.quality_lock = g_st.cfg.quality_lock;
     vt_sliders_from_preset(&g_st.sliders, g_st.cfg.preset);
-    g_st.sliders.no_vignette = g_st.cfg.no_vignette ? 1u : 0u;
-    g_st.sliders.no_grain    = g_st.cfg.no_grain ? 1u : 0u;
-    g_st.sliders.no_ca       = g_st.cfg.no_ca ? 1u : 0u;
+    if (g_st.cfg.sliders_custom) {
+        g_st.sliders.saturation  = g_st.cfg.sl_saturation;
+        g_st.sliders.contrast    = g_st.cfg.sl_contrast;
+        g_st.sliders.exposure    = g_st.cfg.sl_exposure;
+        g_st.sliders.bloom       = g_st.cfg.sl_bloom;
+        g_st.sliders.neon_boost  = g_st.cfg.sl_neon_boost;
+        g_st.sliders.black_level = g_st.cfg.sl_black_level;
+        g_st.sliders.hdr_white   = g_st.cfg.sl_hdr_white;
+        g_st.sliders.color_temp  = g_st.cfg.sl_color_temp;
+        g_st.sliders.shadow_dist = g_st.cfg.sl_shadow_dist;
+        g_st.sliders.lod_mult    = g_st.cfg.sl_lod_mult;
+        vt_sliders_clamp(&g_st.sliders);
+    }
+    g_st.sliders.no_vignette  = g_st.cfg.no_vignette ? 1u : 0u;
+    g_st.sliders.no_grain     = g_st.cfg.no_grain ? 1u : 0u;
+    g_st.sliders.no_ca        = g_st.cfg.no_ca ? 1u : 0u;
+    g_st.sliders.no_lens_dist = g_st.cfg.no_lens_dist ? 1u : 0u;
     vt_build_shm(&g_st.shm, g_st.cfg.preset, &g_st.sliders, g_st.auto_lod);
 }
 

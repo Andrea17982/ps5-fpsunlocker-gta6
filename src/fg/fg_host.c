@@ -318,6 +318,7 @@ int install_fg_runtime(uint32_t pid, uint64_t base, int *frozen, int *already, u
             syms.fn_submit_flip = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, vo_h, "sceVideoOutSubmitFlip");
             syms.fn_get_flip_st = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, vo_h, "sceVideoOutGetFlipStatus");
             syms.fn_set_flip_rate = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, vo_h, "sceVideoOutSetFlipRate");
+            syms.fn_get_out_vrr = (uint64_t)kernel_dynlib_dlsym((pid_t)pid, vo_h, "sceVideoOutGetOutputStatusWithVrr");
             if (syms.fn_reg_bufs2 && syms.fn_submit_flip &&
                 !proc_read(pid, base + VO_REG_BUFS2_GOT_RVA, (uint8_t *)&cur_reg, 8) &&
                 cur_reg != 0)
@@ -630,14 +631,20 @@ void wait_and_dump_fg_runtime(uint32_t pid, uint64_t base, uint32_t weather_fix)
         memset(&sched, 0, sizeof(sched));
         if (!proc_read(pid, ctx.fg_buf_va + FG_SCRATCH_OFF + FG_SCHED_OFF,
                        (uint8_t *)&sched, (uint32_t)sizeof(sched))) {
-            logmsg("OK", "fg_rt: hw_sched real_flips=%u paced_us=%u last_real_us=%llu",
+            logmsg("OK", "fg_rt: hw_sched real_flips=%u paced_us=%u last_real_us=%llu skip_why=(fence=%u gap=%u late=%u pend=%u rc=%u)",
                    sched.real_flips, sched.paced_frame_us,
-                   (unsigned long long)sched.last_real_us);
+                   (unsigned long long)sched.last_real_us,
+                   sched.skip_fence, sched.skip_gap, sched.skip_late,
+                   sched.skip_pend, sched.skip_rc);
             logmsg("OK", "fg_rt: atw pad_calls=%u h=%d stick=(%d,%d) calib=%u sens=(%.1f,%.1f)",
                    sched.pad_calls, sched.pad_handle, sched.pad_rx, sched.pad_ry,
                    sched.atw_calib_n,
                    (double)sched.atw_sens_x_q8 / 256.0,
                    (double)sched.atw_sens_y_q8 / 256.0);
+            if (sched.vrr_probed)
+                logmsg("INFO", "fg_rt: game_vrr rc=0x%x flags=0x%x on=%d range=%u-%uHz",
+                       sched.vrr_rc, sched.vrr_flags, sched.vrr_on,
+                       (unsigned)sched.vrr_min_hz, (unsigned)sched.vrr_max_hz);
         }
         uint32_t vel_td[8];
         memset(vel_td, 0, sizeof(vel_td));
