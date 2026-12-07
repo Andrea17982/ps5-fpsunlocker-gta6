@@ -1,6 +1,6 @@
 {
   "name": "ViceTuner",
-  "icons_url": "icons.json?v=4",
+  "icons_url": "icons.json?v=5",
   "payloads": [
     {
       "id": "gtavi-unlockfps",
