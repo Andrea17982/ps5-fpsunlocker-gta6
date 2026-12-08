@@ -95,13 +95,21 @@ All options below default to **`0`** and require loading the payload **before** 
 | **`weather_fix`** | `0`–`5` | `0` | `[LIVE]` Chapter-aware **Dynamic Weather** controller: `1` = `Auto (Chapter)`, `2` = `Foggy Cycle`, `3` = `Rainy Cycle`, `4` = `Sunny Cycle`, `5` = `Stormy Cycle`. Switches the active seasonal weather cycle, so weather changes **gradually over a few minutes** rather than instantaneously. |
 | **`preset`** | `0`–`15` | `0` | Startup Timecycle ReShade preset (`0` = Stock, `1`–`15` = ViceTuner visual profiles). |
 | **`drs`** | `0` / `30` / `40` / `60` | `0` | `[LIVE]` Dynamic Resolution Scaling (`TAA2U` & `PSSR`) — smoothly lowers internal render `%` within the boot VRAM ceiling (down to `45%`) to hold the target FPS; requires `res_pct > 0`. |
-| **`lod_lock`** | `0` / `1` | `0` | `[LIVE]` Anti-Downgrade: prevents dynamic LOD distance drops during fast movement. |
+| **`lod_lock`** | `0` / `1` | `0` | `[LIVE]` Anti-Downgrade: prevents dynamic LOD distance drops during fast movement. **Trade-off:** less pop-in, but when driving fast the game may briefly slow its clock while streaming catches up (the car and the world slow down for ~1–2 s). Measured on a PS5 Pro, 13.60, 01.002.001: with the `lod_mult` values at `1.0`, the game's time step dropped to ~1.2 ms for ~2 s while frames stayed at 40/s; with the stock LOD on the same roads it did not happen. See [Anti-Downgrade field notes](#anti-downgrade-field-notes-ps5-pro-1360). |
 | **`sky_fix`** | `0` / `1` | `0` | `[LIVE]` Anti-Downgrade: prevents sky/cloud quality downgrades in heavy scenes. |
-| **`quality_lock`** | `0` / `1` | `0` | `[LIVE]` Anti-Downgrade: locks Action-Mode quality budget so the engine doesn't scale down effects. |
+| **`quality_lock`** | `0` / `1` | `0` | `[LIVE]` Anti-Downgrade: locks Action-Mode quality budget so the engine doesn't scale down effects. Also removes the ~1 m² "square" of different shadow around the player that appears when the game lowers the sun shadow quality or drops the local shadow cascades (seen on a PS5 Pro; cost was 0–2 late frames per 30 s at a 40 FPS lock). |
 | **`no_vignette`** | `0` / `1` | `0` | `[LIVE]` ReShade PostFX: disables dark vignette around screen edges. |
 | **`no_grain`** | `0` / `1` | `0` | `[LIVE]` ReShade PostFX: disables film grain noise. |
 | **`no_ca`** | `0` / `1` | `0` | `[LIVE]` ReShade PostFX: disables chromatic aberration RGB edge fringing. |
 | **`web_port`** | `1024`–`65535` | `6160` | TCP port for the built-in ViceTuner Web UI (`http://<PS5-IP>:<web_port>`). |
+
+### Anti-Downgrade field notes (PS5 Pro, 13.60)
+
+Measured on one PS5 Pro, firmware 13.60, GTA VI 01.002.001, at a 40 FPS lock on a 120 Hz TV, without frame generation. The values were written live into the game's timecycle render arrays (the same values the LOD Lock and Quality Lock sites make the game read). This was not done with a ViceTuner build, but the effect on the game should be the same.
+
+* **What the game cuts on its own while you play:** `lod_mult` (`0x533`) moves between `0.7` and `1.0`, terrain HD (`0x53b`) between `0.3` and `0.5`, grass (`0x545`) between `0.7` and `1.0`, and far environment (`0x54b`) stays at `0.5`. The sun shadow low-resolution blend (`0xc6`) moves between `0.0` and `1.0`, and the local shadow cascades (`0xff`) drop from `2` to `0`, for example when driving fast. The index names were checked against the game's own timecycle name table (joaat).
+* **Quality Lock** (`0xc4` = 0, `0xc6` = 0, `0xff` = 2, `0x10f..0x111` = 1.0): the "square" of different shadow around the player went away. The cost was small: 0–2 late frames per 30 s, only in city CPU hitches.
+* **LOD Lock** (`lod_mult` values at `1.0`): there was less pop-in, but the player felt short moments while driving fast where "the car brakes and everything slows down". The game's timer block (`0xe76ac80`: +0 game ms, +4 frames, +0xC time step, +0x14 fps) was sampled 50 times a second. With LOD at `1.0`, one event in 120 s: the time step fell to ~1.2 ms for ~2 s while frames kept coming at 40/s, so game time ran at ~5 %. With the stock LOD on the same roads there were none in 180 s. A late frame alone does not do this, because the time step follows real time. It looks like the game slows its clock when streaming cannot keep up.
 
 ---
 
